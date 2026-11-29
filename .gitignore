@@ -1,0 +1,41 @@
+# Ambientes virtuais e artefatos Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Credenciais e segredos locais
+rato/chave.env
+.env
+.env.*
+!.env.example
+!rato/chave.env.example
+*.pem
+*.key
+secrets.*
+credentials.*
+
+# Biblioteca documental, bancos e artefatos produzidos
+textos roidos/
+fontes/
+fichas/
+rato/memoria/
+rato/biblioteca_referencias.sqlite*
+*.sqlite
+*.sqlite-*
+*.db
+
+# Caches, vetores, logs e backups
+.cache_indexador/
+.embeddings/
+rato/logs/
+*.log
+*.jsonl
+*.bak
+*.backup-*
+*.tmp
+
+# Sistema operacional
+.DS_Store

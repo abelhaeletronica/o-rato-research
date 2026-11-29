@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+title: "O Rato: An Experimental Research Infrastructure for the Technologies of Finding"
+message: "If you use this software in your research, please cite it using the metadata from this file."
+type: software
+authors:
+  - family-names: "de Assis"
+    given-names: "Gustavo Teodoro"
+version: "0.1.0"
+date-released: "2026-11-29"
+license: GPL-3.0-or-later
+abstract: >-
+  O Rato is an experimental research software project exploring how
+  computational technologies participate in documentary interpretation,
+  knowledge retrieval, and the production of scholarly knowledge. Rather than
+  treating retrieval and interpretation as transparent operations, O Rato makes
+  their intermediate inscriptions, transformations, and dependencies available
+  for inspection.
+keywords:
+  - documentary research
+  - knowledge retrieval
+  - scholarly infrastructure
+  - provenance
+  - structured extraction
+  - sqlite fts5

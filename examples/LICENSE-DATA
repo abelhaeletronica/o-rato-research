@@ -1,0 +1,21 @@
+CC0 1.0 Universal (CC0 1.0) — Public Domain Dedication (Experimental Corpus)
+
+Scope Notice:
+This CC0 1.0 dedication applies ONLY to the synthetic experimental text fixtures
+located under:
+  - examples/01-from-document-to-interpretation/source/
+  - examples/02-interrupted-interpretation/source/
+  - examples/03-finding-and-its-mediations/source/
+
+It does NOT apply to the O Rato software source code (which is licensed under
+the GNU General Public License, version 3 or any later version — GPL-3.0-or-later;
+see /LICENSE).
+
+Statement of Purpose:
+To the extent possible under law, Gustavo Teodoro de Assis has dedicated the
+synthetic experimental text fixtures in examples/*/source/ to the public domain
+worldwide under CC0 1.0 Universal, waiving all copyright and related or
+neighboring rights to these experimental fixtures, to the extent of the rights
+held by the author.
+
+Full legal code: https://creativecommons.org/publicdomain/zero/1.0/legalcode

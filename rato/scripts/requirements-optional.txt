@@ -1,0 +1,7 @@
+# Componentes opcionais (instalar conforme necessidade)
+# docling: conversao avancada de PDF para Markdown (converter.py)
+# psutil: telemetria de memoria em subprocessos (roer.py)
+# wordninja: segmentacao heuristica de palavras coladas (limpar.py)
+docling>=2.0
+psutil>=5.9
+wordninja>=2.0

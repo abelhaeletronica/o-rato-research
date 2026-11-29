@@ -1,0 +1,6 @@
+# Dependencias essenciais do nucleo do O Rato (Roer, Farejar, Escavar, Digerir, Limpar, Toca)
+jsonschema>=4.18,<5
+requests>=2.31,<3
+PyYAML>=6.0,<7
+rich>=13.0,<15
+tqdm>=4.66,<5

@@ -1,0 +1,6 @@
+# Dependencias para preflight textual e manipulacao de PDFs (pdf_texto.py / converter.py)
+# Parser CMap isolado em pdf_texto.py; atualizar junto dos testes de regressao.
+pypdf>=6.19,<7
+fonttools>=4.65,<5
+pypdfium2>=5.13,<6
+pillow>=10.0,<13

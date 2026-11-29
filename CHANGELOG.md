@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to the public edition of **O Rato** are documented in this file.
+
+## [0.1.0] - 2026-11-29
+
+Initial public release of O Rato as an experimental research infrastructure associated with the forthcoming article *The Technologies of Finding*.
+
+### Added
+
+- Public source distribution of the modular pipeline (`roer.py`, `farejar.py`, `escavar.py`, `digerir.py`, `limpar.py`, `catalogar.py`, `converter.py`, `pdf_texto.py`, `rato_toca.py`) and shared infrastructure (`config_rato.py`, `banco_rato.py`, `documentos_rato.py`, `embeddings_store.py`, `identidade_operacional.py`, `inferencia_rato.py`, `openai_responses.py`, `contratos_roer.py`, `fluxo_estruturado_roer.py`, `geracao_estruturada_roer.py`, `registros_roer.py`, `perfis_rato.py`, `orcamentos_roer.py`, `inventario_documental.py`, `identificadores_bibliograficos.py`, `explorar_bibliografia.py`).
+- Offline unit test suite (`238` tests in `rato/scripts/tests/`) operating with temporary directories and mocked network transports.
+- Separated dependency manifests: `rato/scripts/requirements-roer.txt` (core), `rato/scripts/requirements-pdf.txt` (PDF/OCR preflight including `pillow`), and `rato/scripts/requirements-optional.txt` (`docling`, `psutil`, `wordninja`).
+- Credential template (`rato/chave.env.example`) and public `.gitignore` excluding local credentials, corpora, SQLite databases, caches, embeddings, and logs.
+- Public English documentation (`README.md`, `docs/`) and `GPL-3.0-or-later` licensing (`LICENSE`, `CITATION.cff`).
+- Bilingual (`en`/`pt`, defaulting to `en`) terminal interface via stdlib-only `i18n_rato.py`, covering `rato_toca.py`, `rato.sh`, and CLI help/user-facing messages across the main operational modules (`roer.py`, `farejar.py`, `escavar.py`, `digerir.py`, `limpar.py`, `converter.py`, `catalogar.py`) while preserving Portuguese module names, flags, prompts, schemas, signatures, and internal states.
+
+### Changed (Public Edition Packaging)
+
+- Replaced the personal Python virtual environment fallback in `rato/scripts/rato.sh` with a generic repository-local `.venv/bin/python` lookup.
+- Excluded private development logs, private benchmark audit scripts, and internal remote-access documentation from the public distribution.
