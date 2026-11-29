@@ -1,5 +1,7 @@
 # O Rato — An Experimental Research Infrastructure for the Technologies of Finding
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24660578.svg)](https://doi.org/10.5281/zenodo.24660578)
+
 **O Rato** is an experimental research software project exploring how computational technologies participate in documentary interpretation, knowledge retrieval, and the production of scholarly knowledge.
 
 Rather than treating retrieval and interpretation as transparent operations, O Rato makes their intermediate inscriptions, transformations, and dependencies available for inspection.
