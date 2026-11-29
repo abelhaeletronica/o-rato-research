@@ -5,8 +5,11 @@ type: software
 authors:
   - family-names: "de Assis"
     given-names: "Gustavo Teodoro"
+    orcid: "https://orcid.org/0009-0002-4167-0732"
 version: "0.1.0"
 date-released: "2026-11-29"
+doi: "10.5281/zenodo.24660579"
+repository-code: "https://github.com/abelhaeletronica/o-rato-research"
 license: GPL-3.0-or-later
 abstract: >-
   O Rato is an experimental research software project exploring how
