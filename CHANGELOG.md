@@ -8,13 +8,13 @@ All notable changes to the public edition of **O Rato** are documented in this f
 
 - Preserved the first available Visual Studio Code local-history snapshot of `farejar.py` (`zZN0.py`, 2026-05-30 22:19:46 Europe/Lisbon) at `legacy-scripts/2026-05-30/221946/farejar.py`, byte for byte.
 - Added `legacy-scripts/README.md` with the snapshot's provenance, function, documentary timestamp, and SHA-256 checksum.
-- Added `.zenodo.json` with software metadata aligned with `CITATION.cff` and a version relation to the previous deposit.
+- Added `.zenodo.json` with software metadata aligned with `CITATION.cff`. Its initial version relation to the manually created deposit was subsequently removed after that deposit was withdrawn.
 
 ### Changed
 
 - Updated citation metadata to version `0.1.1` and, after automatic Zenodo archiving, recorded its version-specific DOI [10.5281/zenodo.25093575](https://doi.org/10.5281/zenodo.25093575). The badge now points to the all-versions Concept DOI [10.5281/zenodo.25093574](https://doi.org/10.5281/zenodo.25093574).
 
-The earlier `v0.1.0` deposit was created manually and remains available at [10.5281/zenodo.24660579](https://doi.org/10.5281/zenodo.24660579) (Concept DOI [10.5281/zenodo.24660578](https://doi.org/10.5281/zenodo.24660578)). Automatic GitHub–Zenodo archiving began with `v0.1.1`.
+The earlier `v0.1.0` deposit was created manually (DOI `10.5281/zenodo.24660579`; Concept DOI `10.5281/zenodo.24660578`) and was later voluntarily withdrawn in favor of the GitHub-integrated series. Automatic GitHub–Zenodo archiving began with `v0.1.1`. The withdrawn deposit's `isNewVersionOf` relation was removed from `.zenodo.json` so future releases do not inherit it.
 
 ## [0.1.0] - 2026-11-29
 
