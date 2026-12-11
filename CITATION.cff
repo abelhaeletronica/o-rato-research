@@ -7,6 +7,7 @@ authors:
     given-names: "Gustavo Teodoro"
     orcid: "https://orcid.org/0009-0002-4167-0732"
 version: "0.1.1"
+doi: 10.5281/zenodo.25093575
 date-released: "2026-12-11"
 repository-code: "https://github.com/abelhaeletronica/o-rato-research"
 license: GPL-3.0-or-later

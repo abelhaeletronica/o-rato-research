@@ -12,9 +12,9 @@ All notable changes to the public edition of **O Rato** are documented in this f
 
 ### Changed
 
-- Updated citation metadata to version `0.1.1`. The previous version's DOI remains identified separately; this release has no version-specific DOI until Zenodo archives it.
+- Updated citation metadata to version `0.1.1` and, after automatic Zenodo archiving, recorded its version-specific DOI [10.5281/zenodo.25093575](https://doi.org/10.5281/zenodo.25093575). The badge now points to the all-versions Concept DOI [10.5281/zenodo.25093574](https://doi.org/10.5281/zenodo.25093574).
 
-The `v0.1.0` deposit is [10.5281/zenodo.24660579](https://doi.org/10.5281/zenodo.24660579).
+The earlier `v0.1.0` deposit was created manually and remains available at [10.5281/zenodo.24660579](https://doi.org/10.5281/zenodo.24660579) (Concept DOI [10.5281/zenodo.24660578](https://doi.org/10.5281/zenodo.24660578)). Automatic GitHub–Zenodo archiving began with `v0.1.1`.
 
 ## [0.1.0] - 2026-11-29
 
