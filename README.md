@@ -7,7 +7,7 @@
 Rather than treating retrieval and interpretation as transparent operations, O Rato makes their intermediate inscriptions, transformations, and dependencies available for inspection.
 
 > [!NOTE]
-> **Pre-release / Experimental Status (`v0.1.1`):** O Rato is a research instrument under active development associated with the forthcoming article *The Technologies of Finding*. Module names, CLI flags, internal schemas, and prompts are preserved in Portuguese as used in the research workflow.
+> **Pre-release / Experimental Status (`v0.1.1`):** O Rato is a research instrument under active development associated with a forthcoming article yet to be published. Module names, CLI flags, internal schemas, and prompts are preserved in Portuguese as used in the research workflow.
 
 ## Core Capabilities
 
