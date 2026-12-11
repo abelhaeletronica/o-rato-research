@@ -1,4 +1,4 @@
-# O Rato — An Experimental Research Infrastructure for the Technologies of Finding
+# O Rato — An Experimental Infrastructure for Researchers
 
 [![DOI — all versions](https://zenodo.org/badge/DOI/10.5281/zenodo.25093574.svg)](https://doi.org/10.5281/zenodo.25093574)
 
