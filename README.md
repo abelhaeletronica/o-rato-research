@@ -1,13 +1,13 @@
 # O Rato — An Experimental Research Infrastructure for the Technologies of Finding
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24660578.svg)](https://doi.org/10.5281/zenodo.24660578)
+[![DOI — previous v0.1.0 deposit](https://zenodo.org/badge/DOI/10.5281/zenodo.24660579.svg)](https://doi.org/10.5281/zenodo.24660579)
 
 **O Rato** is an experimental research software project exploring how computational technologies participate in documentary interpretation, knowledge retrieval, and the production of scholarly knowledge.
 
 Rather than treating retrieval and interpretation as transparent operations, O Rato makes their intermediate inscriptions, transformations, and dependencies available for inspection.
 
 > [!NOTE]
-> **Pre-release / Experimental Status (`v0.1.0`):** O Rato is a research instrument under active development associated with the forthcoming article *The Technologies of Finding*. Module names, CLI flags, internal schemas, and prompts are preserved in Portuguese as used in the research workflow.
+> **Pre-release / Experimental Status (`v0.1.1`):** O Rato is a research instrument under active development associated with the forthcoming article *The Technologies of Finding*. Module names, CLI flags, internal schemas, and prompts are preserved in Portuguese as used in the research workflow.
 
 ## Core Capabilities
 
@@ -60,4 +60,4 @@ For local LLM and embedding inference, O Rato connects to an external [Ollama](h
 
 - **Software License:** [GNU General Public License, version 3 or any later version (`GPL-3.0-or-later`)](LICENSE). Copyright (C) 2026 Gustavo Teodoro de Assis.
 - **Corpus and User Outputs:** The GPLv3 license applies strictly to the O Rato software source code. It does **not** automatically apply to documentary corpora processed by users or to readings, sheets, indexes, or embeddings generated with the tool; users remain responsible for respecting the rights and licenses of their source materials.
-- **Citation:** See [CITATION.cff](CITATION.cff) for software citation metadata.
+- **Citation:** See [CITATION.cff](CITATION.cff) for software citation metadata. The previous `v0.1.0` deposit has DOI [10.5281/zenodo.24660579](https://doi.org/10.5281/zenodo.24660579); the badge above identifies that previous version-specific deposit. The project’s all-versions DOI is [10.5281/zenodo.24660578](https://doi.org/10.5281/zenodo.24660578). The version-specific DOI for `v0.1.1` will be assigned after archiving.

@@ -2,6 +2,20 @@
 
 All notable changes to the public edition of **O Rato** are documented in this file.
 
+## [0.1.1] - 2026-12-11
+
+### Added
+
+- Preserved the first available Visual Studio Code local-history snapshot of `farejar.py` (`zZN0.py`, 2026-05-30 22:19:46 Europe/Lisbon) at `legacy-scripts/2026-05-30/221946/farejar.py`, byte for byte.
+- Added `legacy-scripts/README.md` with the snapshot's provenance, function, documentary timestamp, and SHA-256 checksum.
+- Added `.zenodo.json` with software metadata aligned with `CITATION.cff` and a version relation to the previous deposit.
+
+### Changed
+
+- Updated citation metadata to version `0.1.1`. The previous version's DOI remains identified separately; this release has no version-specific DOI until Zenodo archives it.
+
+The `v0.1.0` deposit is [10.5281/zenodo.24660579](https://doi.org/10.5281/zenodo.24660579).
+
 ## [0.1.0] - 2026-11-29
 
 Initial public release of O Rato as an experimental research infrastructure associated with the forthcoming article *The Technologies of Finding*.

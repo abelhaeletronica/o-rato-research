@@ -1,0 +1,29 @@
+{
+  "title": "O Rato: An Experimental Research Infrastructure for the Technologies of Finding",
+  "upload_type": "software",
+  "creators": [
+    {
+      "name": "de Assis, Gustavo Teodoro",
+      "orcid": "0009-0002-4167-0732"
+    }
+  ],
+  "description": "O Rato is an experimental research software project exploring how computational technologies participate in documentary interpretation, knowledge retrieval, and the production of scholarly knowledge. Rather than treating retrieval and interpretation as transparent operations, O Rato makes their intermediate inscriptions, transformations, and dependencies available for inspection.",
+  "keywords": [
+    "documentary research",
+    "knowledge retrieval",
+    "scholarly infrastructure",
+    "provenance",
+    "structured extraction",
+    "sqlite fts5"
+  ],
+  "license": "gpl-3.0-or-later",
+  "publication_date": "2026-12-11",
+  "access_right": "open",
+  "related_identifiers": [
+    {
+      "identifier": "10.5281/zenodo.24660579",
+      "relation": "isNewVersionOf",
+      "scheme": "doi"
+    }
+  ]
+}
