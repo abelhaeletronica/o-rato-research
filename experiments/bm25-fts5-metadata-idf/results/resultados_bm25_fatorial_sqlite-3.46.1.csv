@@ -1,0 +1,161 @@
+config,query,id,titulo,texto,metadados_indexados,usa_idf,recuperado,termo,tf,df,idf_calculado,idf_aplicado,comprimento,comprimento_medio,score,rank,score_fts5
+A,"""memoria""",1,Memória e desejo,A memória se inscreve no barro,True,True,True,memoria,2,4,1e-06,1e-06,12,9.625,-1.2857685009487668e-06,1,-1.2857685009487666e-06
+A,"""memoria""",2,Memória e desejo,A argila seca lentamente,True,True,True,memoria,1,4,1e-06,1e-06,10,9.625,-9.843114468332365e-07,2,-9.843114468332363e-07
+A,"""memoria""",3,Memória e desejo,O vidro apresenta transparência,True,True,True,memoria,1,4,1e-06,1e-06,10,9.625,-9.843114468332365e-07,3,-9.843114468332363e-07
+A,"""memoria""",4,Barro,A memória se inscreve no barro,True,True,True,memoria,1,4,1e-06,1e-06,10,9.625,-9.843114468332365e-07,4,-9.843114468332363e-07
+A,"""memoria""",5,Vidro,O vidro apresenta transparência,True,True,False,memoria,0,4,1e-06,1e-06,8,9.625,,,
+A,"""memoria""",6,Terra,A terra pode ser compactada,True,True,False,memoria,0,4,1e-06,1e-06,9,9.625,,,
+A,"""memoria""",7,Cerâmica,A queima transforma a argila,True,True,False,memoria,0,4,1e-06,1e-06,9,9.625,,,
+A,"""memoria""",8,Arquitetura,A construção envolve trabalho coletivo,True,True,False,memoria,0,4,1e-06,1e-06,9,9.625,,,
+B,"""memoria""",1,Memória e desejo,A memória se inscreve no barro,True,False,True,memoria,2,4,1e-06,1,12,9.625,-1.2857685009487667,1,-1.2857685009487666e-06
+B,"""memoria""",2,Memória e desejo,A argila seca lentamente,True,False,True,memoria,1,4,1e-06,1,10,9.625,-0.9843114468332365,2,-9.843114468332363e-07
+B,"""memoria""",3,Memória e desejo,O vidro apresenta transparência,True,False,True,memoria,1,4,1e-06,1,10,9.625,-0.9843114468332365,3,-9.843114468332363e-07
+B,"""memoria""",4,Barro,A memória se inscreve no barro,True,False,True,memoria,1,4,1e-06,1,10,9.625,-0.9843114468332365,4,-9.843114468332363e-07
+B,"""memoria""",5,Vidro,O vidro apresenta transparência,True,False,False,memoria,0,4,1e-06,1,8,9.625,,,
+B,"""memoria""",6,Terra,A terra pode ser compactada,True,False,False,memoria,0,4,1e-06,1,9,9.625,,,
+B,"""memoria""",7,Cerâmica,A queima transforma a argila,True,False,False,memoria,0,4,1e-06,1,9,9.625,,,
+B,"""memoria""",8,Arquitetura,A construção envolve trabalho coletivo,True,False,False,memoria,0,4,1e-06,1,9,9.625,,,
+A,"""memoria"" OR ""barro""",1,Memória e desejo,A memória se inscreve no barro,True,True,True,memoria,2,4,1e-06,1e-06,12,9.625,-0.8679028342277383,2,-0.8679028342277383
+A,"""memoria"" OR ""barro""",1,Memória e desejo,A memória se inscreve no barro,True,True,True,barro,1,2,0.9555114450274363,0.9555114450274363,12,9.625,-0.8679028342277383,2,-0.8679028342277383
+A,"""memoria"" OR ""barro""",2,Memória e desejo,A argila seca lentamente,True,True,True,memoria,1,4,1e-06,1e-06,10,9.625,-9.843114468332365e-07,3,-9.843114468332363e-07
+A,"""memoria"" OR ""barro""",2,Memória e desejo,A argila seca lentamente,True,True,True,barro,0,2,0.9555114450274363,0.9555114450274363,10,9.625,-9.843114468332365e-07,3,-9.843114468332363e-07
+A,"""memoria"" OR ""barro""",3,Memória e desejo,O vidro apresenta transparência,True,True,True,memoria,1,4,1e-06,1e-06,10,9.625,-9.843114468332365e-07,4,-9.843114468332363e-07
+A,"""memoria"" OR ""barro""",3,Memória e desejo,O vidro apresenta transparência,True,True,True,barro,0,2,0.9555114450274363,0.9555114450274363,10,9.625,-9.843114468332365e-07,4,-9.843114468332363e-07
+A,"""memoria"" OR ""barro""",4,Barro,A memória se inscreve no barro,True,True,True,memoria,1,4,1e-06,1e-06,10,9.625,-1.2995886100653427,1,-1.2995886100653424
+A,"""memoria"" OR ""barro""",4,Barro,A memória se inscreve no barro,True,True,True,barro,2,2,0.9555114450274363,0.9555114450274363,10,9.625,-1.2995886100653427,1,-1.2995886100653424
+A,"""memoria"" OR ""barro""",5,Vidro,O vidro apresenta transparência,True,True,False,memoria,0,4,1e-06,1e-06,8,9.625,,,
+A,"""memoria"" OR ""barro""",5,Vidro,O vidro apresenta transparência,True,True,False,barro,0,2,0.9555114450274363,0.9555114450274363,8,9.625,,,
+A,"""memoria"" OR ""barro""",6,Terra,A terra pode ser compactada,True,True,False,memoria,0,4,1e-06,1e-06,9,9.625,,,
+A,"""memoria"" OR ""barro""",6,Terra,A terra pode ser compactada,True,True,False,barro,0,2,0.9555114450274363,0.9555114450274363,9,9.625,,,
+A,"""memoria"" OR ""barro""",7,Cerâmica,A queima transforma a argila,True,True,False,memoria,0,4,1e-06,1e-06,9,9.625,,,
+A,"""memoria"" OR ""barro""",7,Cerâmica,A queima transforma a argila,True,True,False,barro,0,2,0.9555114450274363,0.9555114450274363,9,9.625,,,
+A,"""memoria"" OR ""barro""",8,Arquitetura,A construção envolve trabalho coletivo,True,True,False,memoria,0,4,1e-06,1e-06,9,9.625,,,
+A,"""memoria"" OR ""barro""",8,Arquitetura,A construção envolve trabalho coletivo,True,True,False,barro,0,2,0.9555114450274363,0.9555114450274363,9,9.625,,,
+B,"""memoria"" OR ""barro""",1,Memória e desejo,A memória se inscreve no barro,True,False,True,memoria,2,4,1e-06,1,12,9.625,-2.1940794929058716,2,-0.8679028342277383
+B,"""memoria"" OR ""barro""",1,Memória e desejo,A memória se inscreve no barro,True,False,True,barro,1,2,0.9555114450274363,1,12,9.625,-2.1940794929058716,2,-0.8679028342277383
+B,"""memoria"" OR ""barro""",2,Memória e desejo,A argila seca lentamente,True,False,True,memoria,1,4,1e-06,1,10,9.625,-0.9843114468332365,3,-9.843114468332363e-07
+B,"""memoria"" OR ""barro""",2,Memória e desejo,A argila seca lentamente,True,False,True,barro,0,2,0.9555114450274363,1,10,9.625,-0.9843114468332365,3,-9.843114468332363e-07
+B,"""memoria"" OR ""barro""",3,Memória e desejo,O vidro apresenta transparência,True,False,True,memoria,1,4,1e-06,1,10,9.625,-0.9843114468332365,4,-9.843114468332363e-07
+B,"""memoria"" OR ""barro""",3,Memória e desejo,O vidro apresenta transparência,True,False,True,barro,0,2,0.9555114450274363,1,10,9.625,-0.9843114468332365,4,-9.843114468332363e-07
+B,"""memoria"" OR ""barro""",4,Barro,A memória se inscreve no barro,True,False,True,memoria,1,4,1e-06,1,10,9.625,-2.3444077936818917,1,-1.2995886100653424
+B,"""memoria"" OR ""barro""",4,Barro,A memória se inscreve no barro,True,False,True,barro,2,2,0.9555114450274363,1,10,9.625,-2.3444077936818917,1,-1.2995886100653424
+B,"""memoria"" OR ""barro""",5,Vidro,O vidro apresenta transparência,True,False,False,memoria,0,4,1e-06,1,8,9.625,,,
+B,"""memoria"" OR ""barro""",5,Vidro,O vidro apresenta transparência,True,False,False,barro,0,2,0.9555114450274363,1,8,9.625,,,
+B,"""memoria"" OR ""barro""",6,Terra,A terra pode ser compactada,True,False,False,memoria,0,4,1e-06,1,9,9.625,,,
+B,"""memoria"" OR ""barro""",6,Terra,A terra pode ser compactada,True,False,False,barro,0,2,0.9555114450274363,1,9,9.625,,,
+B,"""memoria"" OR ""barro""",7,Cerâmica,A queima transforma a argila,True,False,False,memoria,0,4,1e-06,1,9,9.625,,,
+B,"""memoria"" OR ""barro""",7,Cerâmica,A queima transforma a argila,True,False,False,barro,0,2,0.9555114450274363,1,9,9.625,,,
+B,"""memoria"" OR ""barro""",8,Arquitetura,A construção envolve trabalho coletivo,True,False,False,memoria,0,4,1e-06,1,9,9.625,,,
+B,"""memoria"" OR ""barro""",8,Arquitetura,A construção envolve trabalho coletivo,True,False,False,barro,0,2,0.9555114450274363,1,9,9.625,,,
+A,"""memoria"" OR ""vidro""",1,Memória e desejo,A memória se inscreve no barro,True,True,True,memoria,2,4,1e-06,1e-06,12,9.625,-1.2857685009487668e-06,3,-1.2857685009487666e-06
+A,"""memoria"" OR ""vidro""",1,Memória e desejo,A memória se inscreve no barro,True,True,True,vidro,0,2,0.9555114450274363,0.9555114450274363,12,9.625,-1.2857685009487668e-06,3,-1.2857685009487666e-06
+A,"""memoria"" OR ""vidro""",2,Memória e desejo,A argila seca lentamente,True,True,True,memoria,1,4,1e-06,1e-06,10,9.625,-9.843114468332365e-07,4,-9.843114468332363e-07
+A,"""memoria"" OR ""vidro""",2,Memória e desejo,A argila seca lentamente,True,True,True,vidro,0,2,0.9555114450274363,0.9555114450274363,10,9.625,-9.843114468332365e-07,4,-9.843114468332363e-07
+A,"""memoria"" OR ""vidro""",3,Memória e desejo,O vidro apresenta transparência,True,True,True,memoria,1,4,1e-06,1e-06,10,9.625,-0.9405218372321192,2,-0.9405218372321191
+A,"""memoria"" OR ""vidro""",3,Memória e desejo,O vidro apresenta transparência,True,True,True,vidro,1,2,0.9555114450274363,0.9555114450274363,10,9.625,-0.9405218372321192,2,-0.9405218372321191
+A,"""memoria"" OR ""vidro""",4,Barro,A memória se inscreve no barro,True,True,True,memoria,1,4,1e-06,1e-06,10,9.625,-9.843114468332365e-07,5,-9.843114468332363e-07
+A,"""memoria"" OR ""vidro""",4,Barro,A memória se inscreve no barro,True,True,True,vidro,0,2,0.9555114450274363,0.9555114450274363,10,9.625,-9.843114468332365e-07,5,-9.843114468332363e-07
+A,"""memoria"" OR ""vidro""",5,Vidro,O vidro apresenta transparência,True,True,True,memoria,0,4,1e-06,1e-06,8,9.625,-1.3793237220932915,1,-1.3793237220932912
+A,"""memoria"" OR ""vidro""",5,Vidro,O vidro apresenta transparência,True,True,True,vidro,2,2,0.9555114450274363,0.9555114450274363,8,9.625,-1.3793237220932915,1,-1.3793237220932912
+A,"""memoria"" OR ""vidro""",6,Terra,A terra pode ser compactada,True,True,False,memoria,0,4,1e-06,1e-06,9,9.625,,,
+A,"""memoria"" OR ""vidro""",6,Terra,A terra pode ser compactada,True,True,False,vidro,0,2,0.9555114450274363,0.9555114450274363,9,9.625,,,
+A,"""memoria"" OR ""vidro""",7,Cerâmica,A queima transforma a argila,True,True,False,memoria,0,4,1e-06,1e-06,9,9.625,,,
+A,"""memoria"" OR ""vidro""",7,Cerâmica,A queima transforma a argila,True,True,False,vidro,0,2,0.9555114450274363,0.9555114450274363,9,9.625,,,
+A,"""memoria"" OR ""vidro""",8,Arquitetura,A construção envolve trabalho coletivo,True,True,False,memoria,0,4,1e-06,1e-06,9,9.625,,,
+A,"""memoria"" OR ""vidro""",8,Arquitetura,A construção envolve trabalho coletivo,True,True,False,vidro,0,2,0.9555114450274363,0.9555114450274363,9,9.625,,,
+B,"""memoria"" OR ""vidro""",1,Memória e desejo,A memória se inscreve no barro,True,False,True,memoria,2,4,1e-06,1,12,9.625,-1.2857685009487667,3,-1.2857685009487666e-06
+B,"""memoria"" OR ""vidro""",1,Memória e desejo,A memória se inscreve no barro,True,False,True,vidro,0,2,0.9555114450274363,1,12,9.625,-1.2857685009487667,3,-1.2857685009487666e-06
+B,"""memoria"" OR ""vidro""",2,Memória e desejo,A argila seca lentamente,True,False,True,memoria,1,4,1e-06,1,10,9.625,-0.9843114468332365,4,-9.843114468332363e-07
+B,"""memoria"" OR ""vidro""",2,Memória e desejo,A argila seca lentamente,True,False,True,vidro,0,2,0.9555114450274363,1,10,9.625,-0.9843114468332365,4,-9.843114468332363e-07
+B,"""memoria"" OR ""vidro""",3,Memória e desejo,O vidro apresenta transparência,True,False,True,memoria,1,4,1e-06,1,10,9.625,-1.968622893666473,1,-0.9405218372321191
+B,"""memoria"" OR ""vidro""",3,Memória e desejo,O vidro apresenta transparência,True,False,True,vidro,1,2,0.9555114450274363,1,10,9.625,-1.968622893666473,1,-0.9405218372321191
+B,"""memoria"" OR ""vidro""",4,Barro,A memória se inscreve no barro,True,False,True,memoria,1,4,1e-06,1,10,9.625,-0.9843114468332365,5,-9.843114468332363e-07
+B,"""memoria"" OR ""vidro""",4,Barro,A memória se inscreve no barro,True,False,True,vidro,0,2,0.9555114450274363,1,10,9.625,-0.9843114468332365,5,-9.843114468332363e-07
+B,"""memoria"" OR ""vidro""",5,Vidro,O vidro apresenta transparência,True,False,True,memoria,0,4,1e-06,1,8,9.625,-1.4435449510012783,2,-1.3793237220932912
+B,"""memoria"" OR ""vidro""",5,Vidro,O vidro apresenta transparência,True,False,True,vidro,2,2,0.9555114450274363,1,8,9.625,-1.4435449510012783,2,-1.3793237220932912
+B,"""memoria"" OR ""vidro""",6,Terra,A terra pode ser compactada,True,False,False,memoria,0,4,1e-06,1,9,9.625,,,
+B,"""memoria"" OR ""vidro""",6,Terra,A terra pode ser compactada,True,False,False,vidro,0,2,0.9555114450274363,1,9,9.625,,,
+B,"""memoria"" OR ""vidro""",7,Cerâmica,A queima transforma a argila,True,False,False,memoria,0,4,1e-06,1,9,9.625,,,
+B,"""memoria"" OR ""vidro""",7,Cerâmica,A queima transforma a argila,True,False,False,vidro,0,2,0.9555114450274363,1,9,9.625,,,
+B,"""memoria"" OR ""vidro""",8,Arquitetura,A construção envolve trabalho coletivo,True,False,False,memoria,0,4,1e-06,1,9,9.625,,,
+B,"""memoria"" OR ""vidro""",8,Arquitetura,A construção envolve trabalho coletivo,True,False,False,vidro,0,2,0.9555114450274363,1,9,9.625,,,
+C,"""memoria""",1,Memória e desejo,A memória se inscreve no barro,False,True,True,memoria,1,2,0.9555114450274363,0.9555114450274363,6,4.875,-0.873087135072993,1,-0.873087135072993
+C,"""memoria""",2,Memória e desejo,A argila seca lentamente,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,4,4.875,,,
+C,"""memoria""",3,Memória e desejo,O vidro apresenta transparência,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,4,4.875,,,
+C,"""memoria""",4,Barro,A memória se inscreve no barro,False,True,True,memoria,1,2,0.9555114450274363,0.9555114450274363,6,4.875,-0.873087135072993,2,-0.873087135072993
+C,"""memoria""",5,Vidro,O vidro apresenta transparência,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,4,4.875,,,
+C,"""memoria""",6,Terra,A terra pode ser compactada,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+C,"""memoria""",7,Cerâmica,A queima transforma a argila,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+C,"""memoria""",8,Arquitetura,A construção envolve trabalho coletivo,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+D,"""memoria""",1,Memória e desejo,A memória se inscreve no barro,False,False,True,memoria,1,2,0.9555114450274363,1,6,4.875,-0.9137380191693291,1,-0.873087135072993
+D,"""memoria""",2,Memória e desejo,A argila seca lentamente,False,False,False,memoria,0,2,0.9555114450274363,1,4,4.875,,,
+D,"""memoria""",3,Memória e desejo,O vidro apresenta transparência,False,False,False,memoria,0,2,0.9555114450274363,1,4,4.875,,,
+D,"""memoria""",4,Barro,A memória se inscreve no barro,False,False,True,memoria,1,2,0.9555114450274363,1,6,4.875,-0.9137380191693291,2,-0.873087135072993
+D,"""memoria""",5,Vidro,O vidro apresenta transparência,False,False,False,memoria,0,2,0.9555114450274363,1,4,4.875,,,
+D,"""memoria""",6,Terra,A terra pode ser compactada,False,False,False,memoria,0,2,0.9555114450274363,1,5,4.875,,,
+D,"""memoria""",7,Cerâmica,A queima transforma a argila,False,False,False,memoria,0,2,0.9555114450274363,1,5,4.875,,,
+D,"""memoria""",8,Arquitetura,A construção envolve trabalho coletivo,False,False,False,memoria,0,2,0.9555114450274363,1,5,4.875,,,
+C,"""memoria"" OR ""barro""",1,Memória e desejo,A memória se inscreve no barro,False,True,True,memoria,1,2,0.9555114450274363,0.9555114450274363,6,4.875,-1.746174270145986,1,-1.746174270145986
+C,"""memoria"" OR ""barro""",1,Memória e desejo,A memória se inscreve no barro,False,True,True,barro,1,2,0.9555114450274363,0.9555114450274363,6,4.875,-1.746174270145986,1,-1.746174270145986
+C,"""memoria"" OR ""barro""",2,Memória e desejo,A argila seca lentamente,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,4,4.875,,,
+C,"""memoria"" OR ""barro""",2,Memória e desejo,A argila seca lentamente,False,True,False,barro,0,2,0.9555114450274363,0.9555114450274363,4,4.875,,,
+C,"""memoria"" OR ""barro""",3,Memória e desejo,O vidro apresenta transparência,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,4,4.875,,,
+C,"""memoria"" OR ""barro""",3,Memória e desejo,O vidro apresenta transparência,False,True,False,barro,0,2,0.9555114450274363,0.9555114450274363,4,4.875,,,
+C,"""memoria"" OR ""barro""",4,Barro,A memória se inscreve no barro,False,True,True,memoria,1,2,0.9555114450274363,0.9555114450274363,6,4.875,-1.746174270145986,2,-1.746174270145986
+C,"""memoria"" OR ""barro""",4,Barro,A memória se inscreve no barro,False,True,True,barro,1,2,0.9555114450274363,0.9555114450274363,6,4.875,-1.746174270145986,2,-1.746174270145986
+C,"""memoria"" OR ""barro""",5,Vidro,O vidro apresenta transparência,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,4,4.875,,,
+C,"""memoria"" OR ""barro""",5,Vidro,O vidro apresenta transparência,False,True,False,barro,0,2,0.9555114450274363,0.9555114450274363,4,4.875,,,
+C,"""memoria"" OR ""barro""",6,Terra,A terra pode ser compactada,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+C,"""memoria"" OR ""barro""",6,Terra,A terra pode ser compactada,False,True,False,barro,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+C,"""memoria"" OR ""barro""",7,Cerâmica,A queima transforma a argila,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+C,"""memoria"" OR ""barro""",7,Cerâmica,A queima transforma a argila,False,True,False,barro,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+C,"""memoria"" OR ""barro""",8,Arquitetura,A construção envolve trabalho coletivo,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+C,"""memoria"" OR ""barro""",8,Arquitetura,A construção envolve trabalho coletivo,False,True,False,barro,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+D,"""memoria"" OR ""barro""",1,Memória e desejo,A memória se inscreve no barro,False,False,True,memoria,1,2,0.9555114450274363,1,6,4.875,-1.8274760383386581,1,-1.746174270145986
+D,"""memoria"" OR ""barro""",1,Memória e desejo,A memória se inscreve no barro,False,False,True,barro,1,2,0.9555114450274363,1,6,4.875,-1.8274760383386581,1,-1.746174270145986
+D,"""memoria"" OR ""barro""",2,Memória e desejo,A argila seca lentamente,False,False,False,memoria,0,2,0.9555114450274363,1,4,4.875,,,
+D,"""memoria"" OR ""barro""",2,Memória e desejo,A argila seca lentamente,False,False,False,barro,0,2,0.9555114450274363,1,4,4.875,,,
+D,"""memoria"" OR ""barro""",3,Memória e desejo,O vidro apresenta transparência,False,False,False,memoria,0,2,0.9555114450274363,1,4,4.875,,,
+D,"""memoria"" OR ""barro""",3,Memória e desejo,O vidro apresenta transparência,False,False,False,barro,0,2,0.9555114450274363,1,4,4.875,,,
+D,"""memoria"" OR ""barro""",4,Barro,A memória se inscreve no barro,False,False,True,memoria,1,2,0.9555114450274363,1,6,4.875,-1.8274760383386581,2,-1.746174270145986
+D,"""memoria"" OR ""barro""",4,Barro,A memória se inscreve no barro,False,False,True,barro,1,2,0.9555114450274363,1,6,4.875,-1.8274760383386581,2,-1.746174270145986
+D,"""memoria"" OR ""barro""",5,Vidro,O vidro apresenta transparência,False,False,False,memoria,0,2,0.9555114450274363,1,4,4.875,,,
+D,"""memoria"" OR ""barro""",5,Vidro,O vidro apresenta transparência,False,False,False,barro,0,2,0.9555114450274363,1,4,4.875,,,
+D,"""memoria"" OR ""barro""",6,Terra,A terra pode ser compactada,False,False,False,memoria,0,2,0.9555114450274363,1,5,4.875,,,
+D,"""memoria"" OR ""barro""",6,Terra,A terra pode ser compactada,False,False,False,barro,0,2,0.9555114450274363,1,5,4.875,,,
+D,"""memoria"" OR ""barro""",7,Cerâmica,A queima transforma a argila,False,False,False,memoria,0,2,0.9555114450274363,1,5,4.875,,,
+D,"""memoria"" OR ""barro""",7,Cerâmica,A queima transforma a argila,False,False,False,barro,0,2,0.9555114450274363,1,5,4.875,,,
+D,"""memoria"" OR ""barro""",8,Arquitetura,A construção envolve trabalho coletivo,False,False,False,memoria,0,2,0.9555114450274363,1,5,4.875,,,
+D,"""memoria"" OR ""barro""",8,Arquitetura,A construção envolve trabalho coletivo,False,False,False,barro,0,2,0.9555114450274363,1,5,4.875,,,
+C,"""memoria"" OR ""vidro""",1,Memória e desejo,A memória se inscreve no barro,False,True,True,memoria,1,2,0.9555114450274363,0.9555114450274363,6,4.875,-0.873087135072993,3,-0.873087135072993
+C,"""memoria"" OR ""vidro""",1,Memória e desejo,A memória se inscreve no barro,False,True,True,vidro,0,2,0.9555114450274363,0.9555114450274363,6,4.875,-0.873087135072993,3,-0.873087135072993
+C,"""memoria"" OR ""vidro""",2,Memória e desejo,A argila seca lentamente,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,4,4.875,,,
+C,"""memoria"" OR ""vidro""",2,Memória e desejo,A argila seca lentamente,False,True,False,vidro,0,2,0.9555114450274363,0.9555114450274363,4,4.875,,,
+C,"""memoria"" OR ""vidro""",3,Memória e desejo,O vidro apresenta transparência,False,True,True,memoria,0,2,0.9555114450274363,0.9555114450274363,4,4.875,-1.0312312199164033,1,-1.031231219916403
+C,"""memoria"" OR ""vidro""",3,Memória e desejo,O vidro apresenta transparência,False,True,True,vidro,1,2,0.9555114450274363,0.9555114450274363,4,4.875,-1.0312312199164033,1,-1.031231219916403
+C,"""memoria"" OR ""vidro""",4,Barro,A memória se inscreve no barro,False,True,True,memoria,1,2,0.9555114450274363,0.9555114450274363,6,4.875,-0.873087135072993,4,-0.873087135072993
+C,"""memoria"" OR ""vidro""",4,Barro,A memória se inscreve no barro,False,True,True,vidro,0,2,0.9555114450274363,0.9555114450274363,6,4.875,-0.873087135072993,4,-0.873087135072993
+C,"""memoria"" OR ""vidro""",5,Vidro,O vidro apresenta transparência,False,True,True,memoria,0,2,0.9555114450274363,0.9555114450274363,4,4.875,-1.0312312199164033,2,-1.031231219916403
+C,"""memoria"" OR ""vidro""",5,Vidro,O vidro apresenta transparência,False,True,True,vidro,1,2,0.9555114450274363,0.9555114450274363,4,4.875,-1.0312312199164033,2,-1.031231219916403
+C,"""memoria"" OR ""vidro""",6,Terra,A terra pode ser compactada,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+C,"""memoria"" OR ""vidro""",6,Terra,A terra pode ser compactada,False,True,False,vidro,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+C,"""memoria"" OR ""vidro""",7,Cerâmica,A queima transforma a argila,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+C,"""memoria"" OR ""vidro""",7,Cerâmica,A queima transforma a argila,False,True,False,vidro,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+C,"""memoria"" OR ""vidro""",8,Arquitetura,A construção envolve trabalho coletivo,False,True,False,memoria,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+C,"""memoria"" OR ""vidro""",8,Arquitetura,A construção envolve trabalho coletivo,False,True,False,vidro,0,2,0.9555114450274363,0.9555114450274363,5,4.875,,,
+D,"""memoria"" OR ""vidro""",1,Memória e desejo,A memória se inscreve no barro,False,False,True,memoria,1,2,0.9555114450274363,1,6,4.875,-0.9137380191693291,3,-0.873087135072993
+D,"""memoria"" OR ""vidro""",1,Memória e desejo,A memória se inscreve no barro,False,False,True,vidro,0,2,0.9555114450274363,1,6,4.875,-0.9137380191693291,3,-0.873087135072993
+D,"""memoria"" OR ""vidro""",2,Memória e desejo,A argila seca lentamente,False,False,False,memoria,0,2,0.9555114450274363,1,4,4.875,,,
+D,"""memoria"" OR ""vidro""",2,Memória e desejo,A argila seca lentamente,False,False,False,vidro,0,2,0.9555114450274363,1,4,4.875,,,
+D,"""memoria"" OR ""vidro""",3,Memória e desejo,O vidro apresenta transparência,False,False,True,memoria,0,2,0.9555114450274363,1,4,4.875,-1.0792452830188681,1,-1.031231219916403
+D,"""memoria"" OR ""vidro""",3,Memória e desejo,O vidro apresenta transparência,False,False,True,vidro,1,2,0.9555114450274363,1,4,4.875,-1.0792452830188681,1,-1.031231219916403
+D,"""memoria"" OR ""vidro""",4,Barro,A memória se inscreve no barro,False,False,True,memoria,1,2,0.9555114450274363,1,6,4.875,-0.9137380191693291,4,-0.873087135072993
+D,"""memoria"" OR ""vidro""",4,Barro,A memória se inscreve no barro,False,False,True,vidro,0,2,0.9555114450274363,1,6,4.875,-0.9137380191693291,4,-0.873087135072993
+D,"""memoria"" OR ""vidro""",5,Vidro,O vidro apresenta transparência,False,False,True,memoria,0,2,0.9555114450274363,1,4,4.875,-1.0792452830188681,2,-1.031231219916403
+D,"""memoria"" OR ""vidro""",5,Vidro,O vidro apresenta transparência,False,False,True,vidro,1,2,0.9555114450274363,1,4,4.875,-1.0792452830188681,2,-1.031231219916403
+D,"""memoria"" OR ""vidro""",6,Terra,A terra pode ser compactada,False,False,False,memoria,0,2,0.9555114450274363,1,5,4.875,,,
+D,"""memoria"" OR ""vidro""",6,Terra,A terra pode ser compactada,False,False,False,vidro,0,2,0.9555114450274363,1,5,4.875,,,
+D,"""memoria"" OR ""vidro""",7,Cerâmica,A queima transforma a argila,False,False,False,memoria,0,2,0.9555114450274363,1,5,4.875,,,
+D,"""memoria"" OR ""vidro""",7,Cerâmica,A queima transforma a argila,False,False,False,vidro,0,2,0.9555114450274363,1,5,4.875,,,
+D,"""memoria"" OR ""vidro""",8,Arquitetura,A construção envolve trabalho coletivo,False,False,False,memoria,0,2,0.9555114450274363,1,5,4.875,,,
+D,"""memoria"" OR ""vidro""",8,Arquitetura,A construção envolve trabalho coletivo,False,False,False,vidro,0,2,0.9555114450274363,1,5,4.875,,,

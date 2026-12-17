@@ -1,0 +1,3 @@
+af4047e77110f147fdf2415b1e6ce40bf488b1820213002fe7ee01766c5084ed  original/experimento_bm25_fatorial.py
+f6836fd554b0274d21b92c9844ee7a52f3103ccd2ac58765d0675a649fee14ad  results/resultados_bm25_fatorial_sqlite-3.53.1.csv
+332579cc75d696085943bc4d96023f512d5775bf4f2fd327763c6fd8f1975666  results/resultados_bm25_fatorial_sqlite-3.46.1.csv

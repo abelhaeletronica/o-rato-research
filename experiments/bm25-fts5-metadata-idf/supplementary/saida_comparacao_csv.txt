@@ -1,0 +1,4 @@
+rows: 160  columns: 18  cells: 2880
+divergent cells outside score_fts5 (exact criterion): 0
+divergent score_fts5 cells by ULP distance: {1: 28}
+RESULT: AGREE (score_fts5 tolerance: 2 ULP)
