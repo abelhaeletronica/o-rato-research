@@ -2,6 +2,12 @@
 
 All notable changes to the public edition of **O Rato** are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Added `experiments/bm25-fts5-metadata-idf/`, a **retrospective experiment carried out on 2026-12-17**, on how including provenance metadata in the FTS5 lexical index, and weighting by IDF, affect which fragments are retrieved and how they are ordered. It uses a synthetic corpus of eight records and mirrors the index schema (`titulo`, `caminho`, `tipo`, `texto`) and the unweighted `bm25()` ranking of Farejar as preserved in `legacy-scripts/2026-05-30/221946/farejar.py`. It is not a record of any run made at that time. The directory preserves the audited script and its results (produced with two SQLite versions) unmodified, together with checksums, audit opinions (in Portuguese) and supplementary material. See its [README](experiments/bm25-fts5-metadata-idf/README.md).
+
 ## [0.1.1] - 2026-12-11
 
 ### Added
