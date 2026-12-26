@@ -68,8 +68,8 @@ A software license does not grant rights to the documents processed by users.
 
 The [concept DOI](https://doi.org/10.5281/zenodo.25093574) identifies the project series.
 The previously published v0.1.1 has [version DOI 10.5281/zenodo.25093575](https://doi.org/10.5281/zenodo.25093575).
-The concept DOI covers the project series. Version-specific citation metadata
-is updated on the main branch after archival verification.
+The archived **v0.2.0** has [version DOI 10.5281/zenodo.25664934](https://doi.org/10.5281/zenodo.25664934).
+Citation metadata on the main branch refers to this verified archive; the release tag remains unchanged.
 
 The previously published [BM25/FTS5 metadata-and-IDF experiment](experiments/bm25-fts5-metadata-idf/README.md)
 and its audit records are retained as academic supplementary material.
