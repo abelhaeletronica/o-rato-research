@@ -1,30 +1,11 @@
 #!/usr/bin/env python3
 """
-limpar.py — limpeza unificada de Markdown extraído de PDF para a biblioteca do rato.
+Diagnóstico e preparação conservadora de Markdown.
 
-O rato lambe o texto antes de roer.
-
-Sequência de limpeza:
-  1. Remove cabeçalhos JSTOR e blocos editoriais do início
-  2. Normaliza travessões colados
-  3. Remove cabeçalhos de página repetidos
-  4. Processa notas de rodapé (com continuações)
-  5. Une parágrafos quebrados pelo PDF
-  6. Limpa chamadas de nota soltas no texto
-  7. Limpeza OCR geral (hifenização, aspas, tokens colados, domínios)
-  8. (opcional) Converte notas de rodapé para formato Markdown [^N]
-  9. (opcional) Marca blocos suspeitos para revisão humana
-  10. (opcional) Limpeza adicional via Ollama
-
-Uso:
-    python3 rato/scripts/limpar.py arquivo.md --in-place
-    python3 rato/scripts/limpar.py --pasta "textos roidos" --in-place
-    python3 rato/scripts/limpar.py arquivo.md --in-place --com-ollama
-    python3 rato/scripts/limpar.py arquivo.md --in-place --marcar-duvidas
-    python3 rato/scripts/limpar.py arquivo.md --in-place --converter-notas
-    python3 rato/scripts/limpar.py arquivo.md --saida arquivo-limpo.md
-    python3 rato/scripts/limpar.py --pasta "textos roidos" --diagnosticar --recursivo --relatorio rato/logs/diagnostico-md.csv
-    python3 rato/scripts/limpar.py arquivo.md --in-place --sem-integridade
+Use --diagnosticar para gerar o relatório sem alterar os documentos.
+Por padrão, a preparação mantém o corpo e registra a integridade no YAML.
+Remoção estrutural com evidência Docling, notas, marcações e Ollama
+exigem opções explícitas. Revise as alterações numa cópia.
 """
 
 from __future__ import annotations
@@ -44,114 +25,23 @@ import unicodedata
 
 import yaml
 
+from documentos_rato import extrair_frontmatter_status, renderizar_frontmatter, separar_frontmatter
 from i18n_rato import adicionar_argumento_idioma, aplicar_idioma_cli, t
 
 from config_rato import OLLAMA_GENERATE_URL as OLLAMA_URL
 from inferencia_rato import ollama_gerar
 
 
-TEXTOS_ENTRADA_PADRAO = Path("textos roidos")
-
-try:
-    import wordninja
-except ImportError:
-    wordninja = None
-
-
-# ─────────────────────────────────────────────
-# CONSTANTES
-# ─────────────────────────────────────────────
+TEXTOS_ENTRADA_PADRAO = Path("textos-por-limpar")
 
 LETRAS = "A-Za-zÀ-ÖØ-öø-ÿ"
 TIMEOUT_OLLAMA = 180
-
-PREFIXOS_OCR = {"cere", "meta", "movi", "perce", "repre"}
-SUFIXOS_OCR = {"ção", "ções", "dade", "mente", "mento", "tude"}
-CONECTORES_DOMINIO = {"www", "http", "https", "com", "br", "org", "net", "edu", "gov"}
 
 PALAVRAS_CURTAS_COMUNS = {
     "a", "o", "as", "os", "um", "uma", "e", "ou", "de", "do", "da", "dos", "das",
     "em", "no", "na", "nos", "nas", "por", "com", "sem", "que", "se", "ao", "aos",
     "me", "te", "lhe", "já", "não", "mas", "sim", "tal", "sob", "sua", "seu",
 }
-
-PADROES_LIXO_PDF = [
-    r"^All use subject to .*$",
-    r"^Your use of the JSTOR archive.*$",
-    r"^JSTOR is a not-for-profit.*$",
-    r"^The MIT Press is collaborating.*$",
-    r"^Accessed: .*$",
-    r"^Stable URL: .*$",
-    r"^Published by: .*$",
-    r"^Source: .*$",
-    r"^Author\(s\): .*$",
-    r"^REFERENCES$",
-    r"^Linked references are available on JSTOR.*$",
-    r"^You may need to log in to JSTOR.*$",
-    r"^http://about\.\s*jstor\.org/terms$",
-    r"^<!-- image -->$",
-    r"^\s*\d+\s+OCTOBER\s*$",
-    r"^OCTOBER\s+\d+.*$",
-]
-
-CORRECOES_PONTUAIS = {
-    "animalheaded": "animal-headed",
-    "lifeconstitutes": "life constitutes",
-    "valuesthat is": "values-that is",
-    "T o articulate": "To articulate",
-    "a possibile": "a possible",
-    "und is concealed ness": "undisconcealedness",
-    "blessed Basilides": "blessed, Basilides",
-    "http://www. martinsfontes. com": "http://www.martinsfontes.com",
-    "info@martinsfontes. com": "info@martinsfontes.com",
-    "coisauma existência": "coisa - uma existência",
-    "determinaçõessua": "determinações - sua",
-    "necessida - de": "necessidade",
-    "perma - necerão": "permanecerão",
-    "inter - rupção": "interrupção",
-    "neces - sariamente": "necessariamente",
-    "Célu - las": "Células",
-    "acres - centa": "acrescenta",
-    "infinitamen - te": "infinitamente",
-    "senti - dos": "sentidos",
-    "estru - tura": "estrutura",
-    "esta - do": "estado",
-    "recupe - ramos": "recuperamos",
-    "Coloca - dos": "Colocados",
-    "desco - nhecido": "desconhecido",
-    "inte - ligência": "inteligência",
-    "seme - lhança": "semelhança",
-    "inte - rior": "interior",
-    "inex - tenso": "inextenso",
-    "natu - ralmente": "naturalmente",
-    "idea - lismo": "idealismo",
-    "cons - ciência": "consciência",
-    "fenô - menos": "fenômenos",
-    "conti - nuidade": "continuidade",
-    "claramen-te": "claramente",
-    "literalmen-te": "literalmente",
-    "educaçãonão": "educação não",
-    "hábitos motorese o plano": "hábitos motores - e o plano",
-    "Presses üniversitaires": "Presses Universitaires",
-    "Presses Üniversitaires": "Presses Universitaires",
-    "J 999": "1999",
-    "Per  cepção": "Percepção",
-}
-
-ALGARISMOS_PRIVADOS_PDF = str.maketrans({
-    "\uf730": "0",
-    "\uf731": "1",
-    "\uf732": "2",
-    "\uf733": "3",
-    "\uf734": "4",
-    "\uf735": "5",
-    "\uf736": "6",
-    "\uf737": "7",
-    "\uf738": "8",
-    "\uf739": "9",
-    "\uf761": "A",
-    "\uf764": "D",
-})
 
 PROMPT_LIMPEZA_OLLAMA = """\
 Você é um editor de texto especializado em limpar OCR de textos acadêmicos em português.
@@ -177,416 +67,6 @@ REGRAS OBRIGATÓRIAS:
 
 
 # ─────────────────────────────────────────────
-# 1. REMOÇÃO DE BLOCOS EDITORIAIS (JSTOR etc.)
-# ─────────────────────────────────────────────
-
-def remover_bloco_jstor_inicial(texto: str, preservar_inicio: bool = False) -> str:
-    """Remove cabeçalhos JSTOR e blocos editoriais do início do ficheiro."""
-    # Tenta encontrar marcador de início do conteúdo real
-    marcadores = [
-        r"^##\s+\S",
-        r"^#\s+\S",
-    ]
-    for marcador in marcadores:
-        match = re.search(marcador, texto, flags=re.MULTILINE)
-        if match and match.start() > 200 and not preservar_inicio:
-            yaml_match = re.match(r"\A(---\n.*?\n---\n\n)", texto, flags=re.DOTALL)
-            yaml = yaml_match.group(1) if yaml_match else ""
-            return yaml + texto[match.start():]
-
-    # Remove linhas de lixo PDF linha a linha
-    linhas = texto.splitlines()
-    resultado = []
-    for linha in linhas:
-        s = linha.strip()
-        if any(re.match(p, s, flags=re.IGNORECASE) for p in PADROES_LIXO_PDF):
-            continue
-        resultado.append(linha)
-    return "\n".join(resultado)
-
-
-# ─────────────────────────────────────────────
-# 2. TRAVESSÕES
-# ─────────────────────────────────────────────
-
-def normalizar_travessoes(texto: str) -> str:
-    """Normaliza travessões colados entre palavras."""
-    texto = re.sub(rf"(?<=[{LETRAS}])-(?=[A-ZÁÉÍÓÚÂÊÔÀÃÕÇ])", "—", texto)
-    texto = re.sub(
-        rf"(?<=[{LETRAS}])-(?=(and|or|but|with|without|to|from|for|hence|rather|"
-        rf"though|that|which|when|where|while|because|since)\b)",
-        "—", texto,
-    )
-    texto = re.sub(r"\s+-\s+", " — ", texto)
-    texto = re.sub(r"\s+—\s+", " — ", texto)
-    return texto
-
-
-# ─────────────────────────────────────────────
-# 3. CABEÇALHOS DE PÁGINA REPETIDOS
-# ─────────────────────────────────────────────
-
-def remover_cabecalhos_repetidos(texto: str) -> str:
-    """Remove linhas curtas repetidas 3+ vezes — típicas de cabeçalho de página OCR."""
-    linhas = texto.split("\n")
-    contagem: dict[str, int] = {}
-    for linha in linhas:
-        normalizada = re.sub(r"\s+", "", linha).strip().lower()
-        if (
-            8 <= len(normalizada) <= 45
-            and re.fullmatch(r"[a-zà-öø-ÿ0-9]+", normalizada)
-            and not re.fullmatch(r"\d+", normalizada)
-        ):
-            contagem[normalizada] = contagem.get(normalizada, 0) + 1
-
-    removiveis = {chave for chave, total in contagem.items() if total >= 3}
-    if not removiveis:
-        return texto
-
-    filtradas = []
-    for linha in linhas:
-        if re.fullmatch(r"\s*\d{1,4}\s*", linha):
-            continue
-        normalizada = re.sub(r"\s+", "", linha).strip().lower()
-        if normalizada in removiveis and not re.search(r"\s", linha.strip()):
-            continue
-        filtradas.append(linha)
-    return "\n".join(filtradas)
-
-
-# ─────────────────────────────────────────────
-# 4. NOTAS DE RODAPÉ (lógica robusta do doc20)
-# ─────────────────────────────────────────────
-
-PADROES_INICIO_NOTA = (
-    "This project", "See ", "Ibid", "Bataille", "Denis ", "Georges ", "Jean",
-    "Laura ", "Jacques ", "Mike ", "Kelley", "Kristeva", "Mary ", "Derrida",
-    "Hollier", "OC", "The ", "Der ", "Ibid.",
-)
-
-PADROES_CONTINUACAO_NOTA = (
-    r"^[A-Z][a-z]+\s*\(",
-    r"^[A-Z][a-z]+,\s",
-    r"^\([A-Z][A-Za-z]+:",
-    r"^[A-Z][A-Za-z]+\s+Press,",
-    r"^Press,\s*\d{4}",
-    r"^Review,\s*no\.",
-    r"^Routledge,\s*\d{4}",
-    r"^Norton,\s*\d{4}",
-    r"^Wing\s*\(",
-    r"^p\.\s*\d+",
-    r"^pp\.\s*\d+",
-    r"^OC\)",
-)
-
-
-def parece_nota_rodape(linha: str) -> bool:
-    s = linha.strip()
-    if not s:
-        return False
-    if not re.match(r"^\d{1,3}\.\s+\S+", s):
-        return False
-    depois_numero = re.sub(r"^\d{1,3}\.\s+", "", s)
-    return depois_numero.startswith(PADROES_INICIO_NOTA)
-
-
-def parece_continuacao_nota(linha: str) -> bool:
-    s = linha.strip()
-    if not s or parece_titulo_ou_bloco(s) or parece_nota_rodape(s):
-        return False
-    return any(re.match(p, s) for p in PADROES_CONTINUACAO_NOTA)
-
-
-def consumir_bloco_nota(linhas: list[str], i: int) -> tuple[list[str], int]:
-    """Consome uma nota e suas linhas de continuação prováveis."""
-    nota = [linhas[i].strip()]
-    i += 1
-    while i < len(linhas):
-        atual = linhas[i]
-        if atual.strip() == "":
-            if i + 1 < len(linhas) and parece_continuacao_nota(linhas[i + 1]):
-                i += 1
-                continue
-            break
-        if parece_continuacao_nota(atual):
-            nota.append(atual.strip())
-            i += 1
-            continue
-        break
-    return [" ".join(nota)], i
-
-
-def parece_titulo_ou_bloco(linha: str) -> bool:
-    s = linha.strip()
-    if not s:
-        return True
-    if s.startswith(("#", ">", "- ", "* ", "|", "```", "<!--")):
-        return True
-    if re.match(r"^\d{1,3}\.\s+", s) and not parece_nota_rodape(s):
-        return True
-    if len(s) <= 80 and s.isupper() and re.search(rf"[{LETRAS}]", s):
-        return True
-    return False
-
-
-def termina_com_ponte_sintatica(linha: str) -> bool:
-    s = linha.strip().lower()
-    if not s:
-        return False
-    palavras_ponte = {
-        "the", "a", "an", "of", "in", "on", "at", "to", "from", "with",
-        "without", "for", "by", "as", "and", "or", "but", "there", "was",
-        "were", "is", "are", "its", "their", "his", "her", "this", "that",
-        "de", "da", "do", "das", "dos", "e", "ou", "com", "sem", "para",
-    }
-    ultima = re.sub(r"[^a-zà-öø-ÿ]", "", s.split()[-1])
-    return ultima in palavras_ponte
-
-
-def deve_unir_forte(a: str, b: str) -> bool:
-    a = a.rstrip()
-    b = b.lstrip()
-    if not a or not b:
-        return False
-    if parece_titulo_ou_bloco(a) or parece_titulo_ou_bloco(b):
-        return False
-    if a.endswith((".", "?", "!", ":", ";", ")", "]", '"', "\u201d")):
-        return False
-    if re.match(r"^[a-zà-öø-ÿ(\"'\u2018\u2019]", b):
-        return True
-    if termina_com_ponte_sintatica(a) and re.match(r"^[A-ZÁÉÍÓÚÂÊÔÀÃÕÇ]", b):
-        return True
-    if "—" in a[-40:] and re.match(rf"^[A-ZÁÉÍÓÚÂÊÔÀÃÕÇ][{LETRAS}''-]+", b):
-        return True
-    return False
-
-
-def processar_notas_e_paragrafos(texto: str) -> str:
-    """Une parágrafos quebrados e processa notas de rodapé (lógica robusta)."""
-    linhas = texto.splitlines()
-    resultado: list[str] = []
-    notas_pendentes: list[str] = []
-    i = 0
-
-    while i < len(linhas):
-        linha = linhas[i]
-
-        if parece_nota_rodape(linha):
-            nota, i = consumir_bloco_nota(linhas, i)
-            notas_pendentes.extend(nota)
-            continue
-
-        if linha.strip() == "":
-            j = i + 1
-            notas_encontradas: list[str] = []
-
-            while j < len(linhas):
-                if linhas[j].strip() == "":
-                    j += 1
-                    continue
-                if parece_nota_rodape(linhas[j]):
-                    nota, j = consumir_bloco_nota(linhas, j)
-                    notas_encontradas.extend(nota)
-                    continue
-                break
-
-            if j < len(linhas) and resultado and deve_unir_forte(resultado[-1], linhas[j]):
-                notas_pendentes.extend(notas_encontradas)
-                resultado[-1] = resultado[-1].rstrip() + " " + linhas[j].strip()
-                i = j + 1
-                continue
-
-            if notas_pendentes:
-                resultado.extend(["", *notas_pendentes, ""])
-                notas_pendentes = []
-            if notas_encontradas:
-                resultado.extend(["", *notas_encontradas, ""])
-
-            if resultado and resultado[-1].strip() != "":
-                resultado.append("")
-
-            i += 1
-            continue
-
-        if resultado and deve_unir_forte(resultado[-1], linha):
-            resultado[-1] = resultado[-1].rstrip() + " " + linha.strip()
-        else:
-            if notas_pendentes and linha.strip():
-                resultado.extend(["", *notas_pendentes, ""])
-                notas_pendentes = []
-            resultado.append(linha)
-
-        i += 1
-
-    if notas_pendentes:
-        resultado.extend(["", *notas_pendentes])
-
-    return "\n".join(resultado)
-
-
-def limpar_chamadas_nota(texto: str) -> str:
-    """Remove chamadas de nota soltas no texto (ex: 'palavra 1 . frase')."""
-    texto = re.sub(r'([.!?][""]?)\s+I\s+([A-Z])', r"\1 \2", texto)
-    texto = re.sub(r'([.!?][""]?)\s*\d{1,2}\s+([A-Z])', r"\1 \2", texto)
-    texto = re.sub(r'([a-zà-öø-ÿ][""]?)\s*\d{1,2}\s+([A-Z])', r"\1 \2", texto)
-    return texto
-
-
-# ─────────────────────────────────────────────
-# 5. LIMPEZA OCR GERAL
-# ─────────────────────────────────────────────
-
-def juntar_hifenizacao(match: re.Match) -> str:
-    esquerda = match.group(1)
-    direita = match.group(2)
-    direita_norm = direita.lower()
-
-    if direita_norm in {
-        "a", "o", "as", "os", "um", "uma", "uns", "umas", "e", "ou",
-        "ao", "aos", "à", "às", "de", "do", "da", "dos", "das", "em", "por", "para", "com",
-    }:
-        return f"{esquerda} - {direita}"
-
-    if direita_norm in {"me", "te", "se", "lhe", "lhes", "lo", "la", "los", "las", "no", "na", "nos", "nas"}:
-        return f"{esquerda}-{direita}"
-
-    if (
-        len(esquerda) <= 3
-        or len(direita) <= 3
-        or esquerda.lower() in PREFIXOS_OCR
-        or direita_norm in SUFIXOS_OCR
-    ):
-        return f"{esquerda}{direita}"
-
-    return match.group(0)
-
-
-def normalizar_dominios_e_emails(texto: str) -> str:
-    texto = re.sub(r"\b(www|http|https)\.\s+", r"\1.", texto, flags=re.IGNORECASE)
-    texto = re.sub(r"\b(www|http|https)\s+\.", r"\1.", texto, flags=re.IGNORECASE)
-    texto = re.sub(r"\.\s+(?=(com|br|org|net|edu|gov)\b)", ".", texto, flags=re.IGNORECASE)
-
-    def juntar_ponto(match: re.Match) -> str:
-        esquerda, direita = match.group(1), match.group(2)
-        if (
-            esquerda.lower() in CONECTORES_DOMINIO
-            or direita.lower() in CONECTORES_DOMINIO
-            or "@" in esquerda
-            or "@" in direita
-        ):
-            return f"{esquerda}.{direita}"
-        return match.group(0)
-
-    for _ in range(3):
-        texto = re.sub(
-            r"\b([A-Za-z0-9_@-]{2,})\s*\.\s*([A-Za-z]{2,})\b",
-            juntar_ponto,
-            texto,
-        )
-    return texto
-
-
-def separar_token_colado(match: re.Match) -> str:
-    palavra = match.group(0)
-    if wordninja is None or len(palavra) < 18 or not palavra.islower():
-        return palavra
-    partes = wordninja.split(palavra)
-    if 2 <= len(partes) <= 4 and all(len(p) >= 2 for p in partes):
-        return " ".join(partes)
-    return palavra
-
-
-def normalizar_aspas_linha(linha: str) -> str:
-    partes = linha.split('"')
-    if len(partes) < 3:
-        return linha
-    resultado = [partes[0]]
-    aberta = True
-    for parte in partes[1:]:
-        if aberta:
-            if resultado[-1] and re.search(rf"[{LETRAS}0-9)]$", resultado[-1]):
-                resultado[-1] += " "
-            resultado.append('"' + parte.lstrip())
-        else:
-            if resultado[-1].endswith(" "):
-                resultado[-1] = resultado[-1].rstrip()
-            proxima = parte
-            if proxima and re.match(rf"^[{LETRAS}0-9]", proxima):
-                proxima = " " + proxima
-            resultado.append('"' + proxima)
-        aberta = not aberta
-    return "".join(resultado)
-
-
-def limpar_ocr(texto: str) -> str:
-    """Limpeza OCR geral: hifenização, aspas, tokens, domínios."""
-    texto = html.unescape(texto)
-    texto = texto.replace("\r\n", "\n").replace("\r", "\n")
-    texto = texto.replace("\u0002", "")
-    texto = texto.translate(ALGARISMOS_PRIVADOS_PDF)
-    texto = texto.replace("，", ",").replace("（", "(").replace("）", ")")
-    texto = normalizar_dominios_e_emails(texto)
-
-    for original, corrigido in CORRECOES_PONTUAIS.items():
-        texto = texto.replace(original, corrigido)
-
-    # Espaço antes de pontuação
-    texto = re.sub(r"\s+([,.;:!?])", r"\1", texto)
-
-    # Aspas internas
-    texto = re.sub(
-        r'"([^"\n]{1,120})"',
-        lambda m: '"' + m.group(1).strip() + '"',
-        texto,
-    )
-    texto = re.sub(rf"\"[ \t]+(?=[{LETRAS}])", '"', texto)
-    texto = re.sub(rf"(?<=[{LETRAS}])[ \t]+\"(?=[\s,.;:)])", '"', texto)
-
-    # Parênteses e colchetes
-    texto = re.sub(r"([(\[])\s+", r"\1", texto)
-    texto = re.sub(r"\s+([)\]])", r"\1", texto)
-
-    # Hifenização OCR
-    for padrao in [
-        rf"\b([{LETRAS}]{{1,20}})\s+-\s+([{LETRAS}]{{1,20}})\b",
-        rf"\b([{LETRAS}]{{1,20}})\s+-([{LETRAS}]{{1,20}})\b",
-        rf"\b([{LETRAS}]{{1,20}})-\s+([{LETRAS}]{{1,20}})\b",
-    ]:
-        texto = re.sub(padrao, juntar_hifenizacao, texto)
-
-    texto = re.sub(r"\s+-\s+", " - ", texto)
-    texto = re.sub(rf"(?<=[{LETRAS}])\s+-([{LETRAS}]{{4,}})", r" - \1", texto)
-    texto = re.sub(rf"([,.;:!?])([{LETRAS}])", r"\1 \2", texto)
-
-    # Tokens colados (CamelCase acidental)
-    texto = re.sub(
-        rf"(?<=[a-zà-öø-ÿ])(?=[A-ZÁÉÍÓÚÂÊÔÀÃÕÇ][a-zà-öø-ÿ]{{2,}})",
-        " ", texto,
-    )
-    texto = re.sub(r"(?<=[a-zà-öø-ÿ])(?=[A-Z]{2}\b)", " ", texto)
-    texto = re.sub(r"\b[a-z]{18,}\b", separar_token_colado, texto)
-
-    for original, corrigido in CORRECOES_PONTUAIS.items():
-        texto = texto.replace(original, corrigido)
-    texto = normalizar_dominios_e_emails(texto)
-
-    linhas = []
-    for linha in texto.split("\n"):
-        linha = normalizar_aspas_linha(linha)
-        if "|" in linha:
-            linhas.append(linha.rstrip())
-        else:
-            linhas.append(re.sub(r"[ \t]{2,}", " ", linha).rstrip())
-
-    texto = "\n".join(linhas)
-    texto = re.sub(r"\n{3,}", "\n\n", texto)
-    return texto.strip() + "\n"
-
-
-# ─────────────────────────────────────────────
-# 6. CONVERSÃO DE NOTAS PARA FORMATO MARKDOWN
-# ─────────────────────────────────────────────
-
 def converter_notas_markdown(texto: str) -> str:
     """Converte notas de rodapé soltas para formato [^N] do Markdown."""
     linhas = texto.split('\n')
@@ -808,26 +288,6 @@ def limpar_com_ollama(texto: str, modelo: str, max_chars: int = 3000, seletivo: 
 # PIPELINE PRINCIPAL
 # ─────────────────────────────────────────────
 
-def separar_frontmatter(texto: str) -> tuple[str, str]:
-    """Separa frontmatter YAML para evitar limpeza estrutural dentro dos metadados."""
-    match = re.match(r"\A(---\s*\n.*?\n---\s*\n?)(.*)\Z", texto, flags=re.DOTALL | re.MULTILINE)
-    if not match:
-        return "", texto
-    return match.group(1).rstrip() + "\n\n", match.group(2)
-
-
-def substituir_imagens_base64(texto: str) -> str:
-    """Remove cargas Base64 enormes, preservando um marcador legível da imagem."""
-    padrao = re.compile(
-        r"!\[([^\]]*)\]\(\s*data:\s*image/[^)]*\)",
-        flags=re.IGNORECASE | re.DOTALL,
-    )
-    return padrao.sub(
-        lambda match: f"[Imagem incorporada removida: {(match.group(1) or 'imagem').strip()}]",
-        texto,
-    )
-
-
 def carregar_evidencia(caminho: Path, bruto: bytes) -> tuple[dict | None, Path]:
     cache = caminho.parent / ".docling-current" / "evidencias" / f"{caminho.name}.json"
     if not cache.exists():
@@ -860,7 +320,7 @@ def texto_com_mapa(texto: str) -> tuple[str, list[tuple[int, int]]]:
     return "".join(caracteres), mapa
 
 
-def preparar_estrutura(texto: str, doc: dict) -> tuple[str, dict[str, str]]:
+def preparar_estrutura(texto: str, doc: dict, *, editar: bool = True) -> tuple[str, dict[str, str]]:
     """Only edit aligned occurrences; labels alone never authorize deletion."""
     if re.search(r"<!-- RATO_ESTRUTURA_\d+ -->", texto):
         return texto, {}
@@ -925,7 +385,7 @@ def preparar_estrutura(texto: str, doc: dict) -> tuple[str, dict[str, str]]:
 
     # Docling can retain offsets from before a small text normalization.
     # Only repair a near-offset, exact suffix already corroborated elsewhere.
-    for chave, ocorrencias in grupos.items():
+    for chave, ocorrencias in grupos.items() if editar else ():
         if len({p.get("page_no") for _, p, _, _ in ocorrencias}) < 3:
             continue
         for x, p, inicio, fim in deslocados:
@@ -936,7 +396,7 @@ def preparar_estrutura(texto: str, doc: dict) -> tuple[str, dict[str, str]]:
 
     remocoes = []
     cortes = defaultdict(list)
-    for chave, ocorrencias in grupos.items():
+    for chave, ocorrencias in grupos.items() if editar else ():
         if len({p.get("page_no") for _, p, _, _ in ocorrencias}) < 3:
             continue
         for x, p, inicio, fim in ocorrencias:
@@ -985,7 +445,7 @@ def preparar_estrutura(texto: str, doc: dict) -> tuple[str, dict[str, str]]:
             protecoes.append((inicio, fim, texto[inicio:fim]))
 
     for i, x in enumerate(limpos):
-        if x.get("label") != "formula" or x.get("text") or not x.get("orig", "").strip():
+        if not editar or x.get("label") != "formula" or x.get("text") or not x.get("orig", "").strip():
             continue
         anterior = next((posicoes[id(v)][1] for v in reversed(limpos[:i]) if id(v) in posicoes), None)
         posterior = next((posicoes[id(v)][0] for v in limpos[i+1:] if id(v) in posicoes), None)
@@ -1027,48 +487,34 @@ def lamber(
     marcar_duvidas: bool = False,
     converter_notas: bool = False,
     evidencia: dict | None = None,
+    limpeza_pdf: bool = False,
 ) -> str:
-    """Pipeline completo de limpeza."""
+    """Só edita o corpo quando uma intervenção foi solicitada."""
+    if not (limpeza_pdf or converter_notas or marcar_duvidas or com_ollama):
+        return texto
     frontmatter, corpo = separar_frontmatter(texto)
-    texto = substituir_imagens_base64(corpo)
+    texto = corpo
     protegidos = {}
     if evidencia is not None:
         try:
-            texto, protegidos = preparar_estrutura(texto, evidencia)
+            texto, protegidos = preparar_estrutura(texto, evidencia, editar=limpeza_pdf)
         except (TypeError, ValueError, KeyError, AttributeError, IndexError):
-            texto = substituir_imagens_base64(corpo)
+            texto = corpo
             protegidos = {}
 
-    # 1. Remove blocos JSTOR e editoriais
-    texto = remover_bloco_jstor_inicial(texto, preservar_inicio=bool(protegidos))
+    def proteger_imagem(match):
+        token = f"<!-- RATO_ESTRUTURA_{len(protegidos)} -->"
+        protegidos[token] = match.group()
+        return token
 
-    # 2. Normaliza travessões
-    texto = normalizar_travessoes(texto)
+    texto = re.sub(r"!\[[^\]\n]*\]\([^)\n]+\)", proteger_imagem, texto)
 
-    # 3. Remove cabeçalhos de página repetidos
-    texto = remover_cabecalhos_repetidos(texto)
-
-    # 4 + 5. Processa notas e une parágrafos quebrados
-    texto = processar_notas_e_paragrafos(texto)
-
-    # 6. Limpa chamadas de nota soltas
-    texto = limpar_chamadas_nota(texto)
-
-    # 7. Limpeza OCR geral
-    texto = limpar_ocr(texto)
-
-    # 8. Converte notas para formato Markdown [^N] (opcional)
     if converter_notas:
         texto = converter_notas_markdown(texto)
 
-    # 9. Marca dúvidas (opcional, antes do Ollama)
-    if marcar_duvidas and not com_ollama:
+    if marcar_duvidas:
         texto = marcar_duvidas_ocr(texto)
-
-    # 10. Limpeza via Ollama (opcional)
     if com_ollama:
-        if marcar_duvidas:
-            texto = marcar_duvidas_ocr(texto)
         partes = re.split(r"(<!-- RATO_ESTRUTURA_\d+ -->)", texto) if protegidos else [texto]
         resultado = []
         for parte in partes:
@@ -1089,8 +535,7 @@ def lamber(
         if texto.count(token) != 1:
             raise ValueError("Bloco estrutural protegido perdido durante limpeza")
         texto = texto.replace(token, valor)
-    texto = re.sub(r"\n{3,}", "\n\n", texto)
-    return frontmatter + texto.strip() + "\n"
+    return frontmatter + texto
 
 
 # ─────────────────────────────────────────────
@@ -1242,18 +687,10 @@ def imprimir_resumo_diagnostico(registros: list[dict[str, object]]) -> None:
 
 def extrair_frontmatter_yaml(texto: str) -> tuple[dict, str]:
     """Extrai frontmatter YAML como dicionário; se falhar, preserva tudo no corpo."""
-    match = re.match(r"\A---\s*\n(.*?)\n---\s*\n?(.*)\Z", texto, flags=re.DOTALL | re.MULTILINE)
-    if match:
-        raw_frontmatter = match.group(1)
-        try:
-            meta = yaml.safe_load(raw_frontmatter) or {}
-            if isinstance(meta, dict):
-                return meta, match.group(2).lstrip("\n")
-        except yaml.YAMLError:
-            meta = carregar_frontmatter_tolerante(raw_frontmatter)
-            if meta:
-                return meta, match.group(2).lstrip("\n")
-    return {}, texto
+    meta, corpo, _ = extrair_frontmatter_status(
+        texto, exigir_quebra_inicial=False, recuperar_yaml=carregar_frontmatter_tolerante,
+    )
+    return meta, corpo
 
 
 def carregar_frontmatter_tolerante(raw_frontmatter: str) -> dict:
@@ -1275,13 +712,7 @@ def carregar_frontmatter_tolerante(raw_frontmatter: str) -> dict:
 
 
 def escrever_frontmatter_yaml(meta: dict, corpo: str) -> str:
-    frontmatter = yaml.dump(
-        meta,
-        allow_unicode=True,
-        sort_keys=False,
-        default_flow_style=False,
-    ).strip()
-    return f"---\n{frontmatter}\n---\n\n{corpo.lstrip()}"
+    return f"---\n{renderizar_frontmatter(meta)}\n---\n\n{corpo}"
 
 
 def salvar_backup_integridade(caminho: Path, raiz_backup: Path) -> None:
@@ -1299,17 +730,6 @@ def atualizar_frontmatter_integridade(
     caminho = Path(str(registro["arquivo"]))
     texto = caminho.read_text(encoding="utf-8", errors="replace")
     meta, corpo = extrair_frontmatter_yaml(texto)
-    while True:
-        meta_extra, corpo_sem_frontmatter_extra = extrair_frontmatter_yaml(corpo)
-        if meta_extra:
-            meta = {**meta_extra, **meta}
-            corpo = corpo_sem_frontmatter_extra
-            continue
-        match_bloco_invalido = re.match(r"\A---\s*\n.*?\n---\s*\n?(.*)\Z", corpo, flags=re.DOTALL | re.MULTILINE)
-        if match_bloco_invalido:
-            corpo = match_bloco_invalido.group(1).lstrip("\n")
-            continue
-        break
     problemas = [
         problema
         for problema in str(registro.get("problemas", "")).split(";")
@@ -1356,16 +776,18 @@ def processar_arquivo(
     in_place: bool,
     sufixo: str,
     atualizar_integridade: bool = True,
+    limpeza_pdf: bool = False,
     **kwargs,
 ) -> Path:
     bruto = caminho.read_bytes()
-    texto = bruto.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
-    evidencia, cache = carregar_evidencia(caminho, bruto)
+    texto = bruto.decode("utf-8")
+    usar_estrutura = limpeza_pdf or kwargs.get("com_ollama") or kwargs.get("converter_notas")
+    evidencia, cache = carregar_evidencia(caminho, bruto) if usar_estrutura else (None, None)
     if in_place:
         backup = caminho.with_suffix(caminho.suffix + ".bak")
         if not backup.exists():
-            backup.write_text(texto, encoding="utf-8")
-    limpo = lamber(texto, evidencia=evidencia, **kwargs)
+            backup.write_bytes(bruto)
+    limpo = lamber(texto, evidencia=evidencia, limpeza_pdf=limpeza_pdf, **kwargs)
 
     if in_place:
         saida = caminho
@@ -1374,7 +796,8 @@ def processar_arquivo(
     else:
         saida = caminho.with_name(f"{caminho.stem}{sufixo}{caminho.suffix}")
 
-    saida.write_text(limpo, encoding="utf-8")
+    if saida != caminho or limpo != texto:
+        saida.write_text(limpo, encoding="utf-8")
     if atualizar_integridade:
         registro = diagnosticar_markdown(saida)
         atualizar_frontmatter_integridade(
@@ -1499,6 +922,7 @@ def main() -> None:
         sufixo += "-notas"
 
     kwargs = dict(
+        limpeza_pdf=args.limpeza_pdf,
         com_ollama=args.com_ollama,
         modelo_ollama=args.modelo_ollama,
         ollama_chars=args.ollama_chars,

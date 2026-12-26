@@ -1,0 +1,10 @@
+{
+  "artefato": "bge-m3-80087bf-tokenizer.json",
+  "origem": "https://huggingface.co/BAAI/bge-m3/resolve/80087bf0b7876bc948d3b5677706633f6c795fa2/tokenizer.json",
+  "revisao": "80087bf0b7876bc948d3b5677706633f6c795fa2",
+  "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08",
+  "bytes": 17098108,
+  "licenca_declarada_upstream": "MIT",
+  "licenca_fonte": "https://huggingface.co/BAAI/bge-m3",
+  "aviso_upstream": "https://github.com/FlagOpen/FlagEmbedding/blob/master/LICENSE"
+}

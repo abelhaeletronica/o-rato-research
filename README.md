@@ -1,63 +1,78 @@
 # O Rato — An Experimental Infrastructure for Researchers
 
-[![DOI — all versions](https://zenodo.org/badge/DOI/10.5281/zenodo.25093574.svg)](https://doi.org/10.5281/zenodo.25093574)
+O Rato is an experimental research instrument for documentary interpretation,
+retrieval and reflection on a research trajectory. This experimental release is **v0.2.0**.
+Citation metadata and archival identifiers are provided below.
 
-**O Rato** is an experimental research software project exploring how computational technologies participate in documentary interpretation, knowledge retrieval, and the production of scholarly knowledge.
+## Workflow
 
-Rather than treating retrieval and interpretation as transparent operations, O Rato makes their intermediate inscriptions, transformations, and dependencies available for inspection.
+1. **Caçar** converts or imports a source into Markdown for human review.
+2. **Arrumar** indexes approved originals with SQLite FTS5 and local BGE-M3.
+3. **Roer** generates raw readings and an interpretive sheet. It can relate parts
+   of the same original and retrieve passages from other approved originals.
+4. **Farejar** offers lexical, semantic and hybrid searches with source verification.
+5. **Digerir** reflects on dated research records using a temporary lexical index.
+   Optional dialogue through a configured private GitHub issue preserves the exchange.
 
-> [!NOTE]
-> **Pre-release / Experimental Status (`v0.1.1`):** O Rato is a research instrument under active development associated with a forthcoming article yet to be published. Module names, CLI flags, internal schemas, and prompts are preserved in Portuguese as used in the research workflow.
+Only approved originals in `textos-limpos/` feed the operational retrieval index.
+Generated sheets can become sources through a new import and approval cycle.
+The former Escavar interpretation is integrated into the Roer sheet.
 
-## Core Capabilities
+## Installation and first use
 
-O Rato organizes documentary processing into explicit, inspectable stages:
+Python 3.12+ and a POSIX platform are required. The current operational environment
+is macOS. A complete installation on other operating systems remains unverified.
 
-1. **Ingestion & PDF Preflight (`pdf_texto.py`, `converter.py`, `limpar.py`, `catalogar.py`)**: Inspects PDF text layers conservatively without modifying source PDFs, converts documents to Markdown (via external `docling` when installed), normalizes extracted text, and catalogs bibliographic metadata in YAML frontmatter.
-2. **Structured Reading & Synthesis (`roer.py`, `fluxo_estruturado_roer.py`, `contratos_roer.py`, `registros_roer.py`)**: Splits Markdown documents into chunks, performs per-part structured readings, runs multi-round intermediate syntheses when needed, validates outputs against JSON Schemas (`jsonschema`), persists canonical generation records (`geracoes-canonicas/`) and rejection diagnostics (`diagnosticos/`), and exports Markdown readings and summary sheets.
-3. **Abstraction & Cross-Document Synthesis (`escavar.py`, `digerir.py`)**: Extracts conditions of abstraction from raw readings (`escavar.py`) and performs cross-document thematic synthesis (`digerir.py`).
-4. **Indexing & Retrieval (`farejar.py`, `banco_rato.py`, `embeddings_store.py`)**: Indexes documents and chunks into SQLite with FTS5 (`rato/biblioteca_referencias.sqlite`), stores additive JSONL vector embeddings (`.embeddings/`), and supports textual, semantic, and hybrid search.
-5. **Interactive Terminal Interface (`rato_toca.py`, `rato.sh`)**: Provides a unified terminal menu (`Toca`) and CLI wrapper delegating execution to each module with explicit operational profiles (`perfis_rato.py`, `orcamentos_roer.py`).
-
-## Quick Start
-
-```bash
-# 1. Create and activate an isolated Python 3.12+ virtual environment
+```sh
 python3 -m venv .venv
 source .venv/bin/activate
-
-# 2. Install core and PDF dependencies
-pip install -r rato/scripts/requirements-roer.txt -r rato/scripts/requirements-pdf.txt
-
-# 3. Run the offline unit test suite (no corpus or API keys required)
-PYTHONPATH=rato/scripts python -m unittest discover -s rato/scripts/tests
-
-# 4. Inspect available CLI commands (English by default; use --idioma pt for Portuguese)
-./rato/scripts/rato.sh ajuda
+python -m pip install -r rato/scripts/requirements-roer.txt -r rato/scripts/requirements-pdf.txt
+PYTHONPATH=rato/scripts python -B -m unittest discover -s tests
+python rato/scripts/arrumar.py iniciar --executar
+python rato/scripts/importar_markdown.py --help
 ```
 
-Both the interactive terminal launcher (`Toca`) and the main CLI modules (`roer.py`, `farejar.py`, `escavar.py`, `digerir.py`, `limpar.py`, `converter.py`, `catalogar.py`) support **English (`en`, default)** and **Portuguese (`pt`)** via `--idioma en|pt`, `RATO_IDIOMA=en|pt`, or option `[7]` in the Toca main menu. Module names, CLI flags, prompts, JSON schemas, and internal states remain unchanged in Portuguese.
+Initialize only a new, empty library. Review an imported Markdown in
+`textos-por-limpar/`, then move it to `textos-limpos/` to approve it. Run Arrumar
+before Roer. Follow [installation](docs/installation.md) for the complete sequence.
+Optional PDF conversion requires the PDF dependencies and an external Docling installation.
 
-For local LLM and embedding inference, O Rato connects to an external [Ollama](https://ollama.com/) server (default `http://localhost:11434`). For remote API inference, copy `rato/chave.env.example` to `rato/chave.env` and set `OPENAI_API_KEY`.
+## Retrieval and segmentation
 
-## Documentation
+BGE-M3 embeddings are local. Flexible segments group paragraphs around 500 words,
+with a target range of 150–900 words, no overlap and a ceiling of 2048 tokenizer
+tokens. Structural boundaries and token limits can produce shorter segments.
+The verified tokenizer is bundled in `rato/recursos/tokenizadores/`.
+JSONL records retain exact source intervals and hashes. FTS5 also indexes complete
+originals for document-level lexical ranking.
 
-- [Installation & Dependencies](docs/installation.md) — Python environment, verified dependency versions, SQLite FTS5 check, and platform support.
-- [Architecture & Provenance](docs/architecture.md) — Module responsibilities, canonical records, operational identity, and retrieval layers.
-- [Configuration & Credentials](docs/configuration.md) — Operational profiles, `chave.env`, environment variables, and remote API privacy notice.
-- [Research Methodology](docs/research-methodology.md) — Division of labor between Python code, LLMs, embeddings, and the researcher.
-- [Limitations & Scope](docs/limitations.md) — Platform constraints, Portuguese prompts, structural vs. interpretive validity, and known boundaries.
+## Documentation and reproducible examples
 
-## Platform Support
+- [Architecture and provenance](docs/architecture.md)
+- [Installation](docs/installation.md)
+- [Configuration and privacy](docs/configuration.md)
+- [Research methodology](docs/research-methodology.md)
+- [Limitations](docs/limitations.md)
+- [Three offline examples](examples/README.md)
 
-| Platform | Status | Notes |
-|---|---|---|
-| **macOS (ARM64)** | Verified | Tested on Python `3.12.13` and SQLite `3.53.1` with FTS5 (`238` offline unit tests passing). |
-| **Linux** | Unvalidated | Expected to be compatible (POSIX `fcntl` and Bash), but not yet tested in a clean installation for `v0.1.0`. |
-| **Windows (native)** | Unsupported | `documentos_rato.py` requires POSIX `fcntl`, `rato.sh` requires Bash, and `roer.py` uses macOS telemetry (`sysctl`, `memory_pressure`). |
+The examples use original synthetic texts and simulated model responses. They do
+not require a corpus, API keys, a GitHub account or an inference service.
 
-## License & Authorship
+## License and academic attribution
 
-- **Software License:** [GNU General Public License, version 3 or any later version (`GPL-3.0-or-later`)](LICENSE). Copyright (C) 2026 Gustavo Teodoro de Assis.
-- **Corpus and User Outputs:** The GPLv3 license applies strictly to the O Rato software source code. It does **not** automatically apply to documentary corpora processed by users or to readings, sheets, indexes, or embeddings generated with the tool; users remain responsible for respecting the rights and licenses of their source materials.
-- **Citation:** See [CITATION.cff](CITATION.cff) for software citation metadata. The badge above points to the all-versions Concept DOI [10.5281/zenodo.25093574](https://doi.org/10.5281/zenodo.25093574); the `v0.1.1` release has the version-specific DOI [10.5281/zenodo.25093575](https://doi.org/10.5281/zenodo.25093575). The earlier, manually created `v0.1.0` Zenodo deposit (DOI `10.5281/zenodo.24660579`; Concept DOI `10.5281/zenodo.24660578`) was voluntarily withdrawn in favor of the GitHub-integrated series. Starting with `v0.1.1`, releases are archived automatically through the GitHub–Zenodo integration.
+Software is distributed under [GPL-3.0-or-later](LICENSE).
+Copyright (C) 2026 Gustavo Teodoro de Assis. Academic authorship and ORCID remain
+in [CITATION.cff](CITATION.cff). The BGE-M3 tokenizer has separate upstream notices
+in its resource directory. Synthetic examples are covered by `examples/LICENSE-DATA`.
+A software license does not grant rights to the documents processed by users.
+
+The [concept DOI](https://doi.org/10.5281/zenodo.25093574) identifies the project series.
+The previously published v0.1.1 has [version DOI 10.5281/zenodo.25093575](https://doi.org/10.5281/zenodo.25093575).
+The concept DOI covers the project series. Version-specific citation metadata
+is updated on the main branch after archival verification.
+
+The previously published [BM25/FTS5 metadata-and-IDF experiment](experiments/bm25-fts5-metadata-idf/README.md)
+and its audit records are retained as academic supplementary material.
+
+[Historical source snapshots](legacy-scripts/README.md) remain available as
+academic primary documents. They are separate from the operational scripts.

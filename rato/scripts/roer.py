@@ -1,86 +1,96 @@
 #!/usr/bin/env python3
 """
-Roer — pipeline de fichamento para Obsidian
+Roer — pipeline de fichamento da biblioteca O Rato
 ===========================================
 Uso:
-    python rato/scripts/roer.py --modo indexar --pasta "textos roidos" --saida fichas/fichas-finais
-    python rato/scripts/roer.py --modo completo --pasta "textos roidos" --saida fichas/fichas-finais --modelo qwen3:8b
+    python rato/scripts/roer.py --modo leitura --pasta "textos-limpos" --saida fichas/fichas-finais
+    python rato/scripts/roer.py --modo completo --pasta "textos-limpos" --saida fichas/fichas-finais --modelo qwen3:8b
 
 Dependências:
     pip install requests pyyaml tqdm
 
 O Ollama precisa estar rodando localmente (ollama serve).
-Os chunks originais são indexados em SQLite FTS; embeddings ficam restritos às leituras brutas.
+A indexação textual e vetorial das fontes pertence ao Arrumar.
 """
 
 from __future__ import annotations
-import argparse
 import sys
 import json
-import os
 import re
 import time
-import math
 import hashlib
 import sqlite3
 import threading
 import unicodedata
 import subprocess
 import platform
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
 import requests
-import yaml
-from tqdm import tqdm
 
 from orcamentos_roer import (
     MODELO_OLLAMA_PADRAO, ORCAMENTO_FICHA, ORCAMENTO_LEITURA, ORCAMENTO_SINTESE,
-    TEMPERATURA_OLLAMA_PADRAO, MODELO_TERRA, ORCAMENTOS_SINTESE_OLLAMA_JSON,
+    MAX_RODADAS_SINTESE, MODELO_TERRA, ORCAMENTOS_SINTESE_OLLAMA_JSON,
     ORCAMENTOS_SINTESE_TERRA, ORCAMENTO_FICHA_TERRA,
 )
-from i18n_rato import adicionar_argumento_idioma, aplicar_idioma_cli, t
-
-from openai_responses import (
-    OPENAI_RESPONSES_URL, PRECOS_OPENAI, estimar_custo_texto, extrair_texto_openai,
-    parametros_responses, solicitar_resposta,
+# Mantém os pontos de entrada usados pela Toca, ferramentas e testes históricos.
+from prompts_roer import (
+    PROMPT_LEITURA_BRUTA, PROMPT_CONDENSACAO, PROMPT_CONSOLIDAR,
+    identificar_documento_para_prompt, condensacao_markdown, repetir_ficha_markdown,
+)
+import inferencia_roer
+from inferencia_roer import (
+    _eventos_documento, _registrar_evento_doc, registrar_etapa,
+    validar_texto_modelo, descrever_falha_geracao,
+)
+import cache_roer
+from cache_roer import assinatura_chamada, assinatura_inferencia, candidatos_cache, hash_chunk
+from markdown_roer import (
+    _assinatura_meta_ficha, _com_identidade_documental,
+    _inscrever_proveniencia, _preparar_ficha_publicacao,
+    chave_palavra_chave, limpar_e_deduplicar_palavras, limpar_e_deduplicar_tags,
+    limpar_ficha, limpar_palavra_chave, limpar_tag,
+    gerar_ficha_markdown as gerar_ficha_obsidian,
+    gerar_leitura_bruta_markdown as gerar_leitura_bruta_obsidian,
+)
+from cli_roer import (
+    executar as executar_cli, verificar_ollama, validar_destinos_comparacao,
+    listar_markdowns_para_roer, filtrar_por_integridade, status_integridade_markdown,
+    imprimir_resultado_documento, imprimir_resumo_lote, resumo_lote, status_ok, status_pulado,
+    PASTAS_IGNORADAS_LOTE, STATUS_INTEGRIDADE_VALIDOS,
 )
 
-from pdf_texto import verificar_markdown, sha256 as sha256_arquivo
+from openai_responses import (
+    estimar_custo_texto, solicitar_resposta, tokens_uso,
+)
+
+from converter import verificar_markdown
+from pdf_texto import localizar_pdf, sha256 as sha256_arquivo
 
 from config_rato import (
-    EMBEDDINGS_DIR_PADRAO,
     ENV_FILE_PADRAO,
-    OLLAMA_EMBED_LEGACY_URL,
-    OLLAMA_EMBED_URL,
     OLLAMA_GENERATE_URL as OLLAMA_URL,
     REPO_ROOT,
     SCRIPT_DIR,
     SQLITE_BUSCA_PADRAO,
     TEXTOS_ENTRADA_PADRAO,
-    carregar_env_local,
 )
 from banco_rato import (
-    ESPACO_VETORIAL_SQLITE, chunks_indexados, conectar_sqlite, criar_schema_fts,
-    sincronizar_metadados_fts_documento, substituir_chunks_documento,
+    abrir_indice_leitura, bloqueio_indice, conectar_sqlite,
 )
+from segmentacao_arrumar import CHUNK_MAX_WORDS, CHUNK_OVERLAP, quebrar_em_chunks
 from documentos_rato import (
-    anexar_jsonl, bloquear_arquivo, extrair_frontmatter, gravar_texto, renderizar_frontmatter,
+    anexar_jsonl, bloquear_arquivo, extrair_frontmatter, gravar_texto, hash_corpo_indexado as hash_texto_sqlite,
+    partes_leitura_bruta, renderizar_frontmatter,
 )
 from inferencia_rato import (
     FalhaGeracao,
-    ollama_embeddings,
     ollama_gerar,
-    openai_embeddings,
-    openai_embeddings_lote,
 )
 from identidade_operacional import (
-    garantir_schema_identidade,
-    validar_papel,
-    criar_obra,
     confirmar_publicacao_derivada,
     registrar_documento_derivado,
 )
@@ -100,11 +110,9 @@ class ContextoExecucao:
         self.monitor = monitor
         self.uso_openai = dict(uso_openai) if uso_openai is not None else {
             "chamadas_texto": 0,
-            "chamadas_embedding": 0,
             "tokens_entrada": 0,
             "tokens_entrada_cache": 0,
             "tokens_saida": 0,
-            "tokens_embedding": 0,
             "dimensoes_embedding": 0,
         }
         self.custo_texto_usd = custo_texto_usd
@@ -116,7 +124,6 @@ class ContextoExecucao:
         self.falhas_registro_uso = 0
         self.metricas_lock = threading.Lock()
         self.sqlite_lock = threading.Lock()
-        self._schemas_inicializados: set[Path] = set()
 
 
 class ContextoDocumento:
@@ -159,110 +166,26 @@ def registrar_uso_openai(
             except (OSError, ValueError, TypeError) as erro:
                 ctx_execucao.falhas_registro_uso += 1
                 print(f"Uso OpenAI recebido, mas não persistido: {erro}", file=sys.stderr)
-            if chave is not None:
-                ctx_execucao.respostas_contabilizadas.add(chave)
+        entrada, cache, saida = tokens_uso(uso)
+        if chave is not None:
+            ctx_execucao.respostas_contabilizadas.add(chave)
         alvo = ctx_execucao.uso_openai
-        if tipo == "embedding":
-            alvo["chamadas_embedding"] += 1
-            alvo["tokens_embedding"] += int(uso.get("total_tokens") or uso.get("prompt_tokens") or 0)
-        else:
-            alvo["chamadas_texto"] += 1
-            entrada = int(uso.get("input_tokens") or 0)
-            saida = int(uso.get("output_tokens") or 0)
-            detalhes = uso.get("input_tokens_details") or {}
-            cache = int(detalhes.get("cached_tokens") or 0)
-            alvo["tokens_entrada"] += entrada
-            alvo["tokens_saida"] += saida
-            alvo["tokens_entrada_cache"] += cache
-            custo = estimar_custo_texto(modelo, entrada, cache, saida)
-            if custo is None:
-                ctx_execucao.custo_texto_usd = None
-            elif ctx_execucao.custo_texto_usd is not None:
-                ctx_execucao.custo_texto_usd += custo
-
-
-def estimar_custo_openai(
-    modelo_embedding: str, *, ctx_execucao: ContextoExecucao | None = None
-) -> float | None:
-    if ctx_execucao is None:
-        return 0.0
-    preco_embedding = PRECOS_OPENAI.get(modelo_embedding)
-    uso = ctx_execucao.uso_openai
-    custo_base = ctx_execucao.custo_texto_usd
-    if custo_base is None or (uso["chamadas_embedding"] and not preco_embedding):
-        return None
-    custo = custo_base
-    if uso["chamadas_embedding"]:
-        custo += uso["tokens_embedding"] / 1_000_000 * preco_embedding["embedding"]
-    return custo
+        alvo["chamadas_texto"] += 1
+        alvo["tokens_entrada"] += entrada
+        alvo["tokens_saida"] += saida
+        alvo["tokens_entrada_cache"] += cache
+        custo = estimar_custo_texto(modelo, entrada, cache, saida)
+        if custo is None:
+            ctx_execucao.custo_texto_usd = None
+        elif ctx_execucao.custo_texto_usd is not None:
+            ctx_execucao.custo_texto_usd += custo
 
 # ─────────────────────────────────────────────
 # CONFIGURAÇÕES
 # ─────────────────────────────────────────────
 
-OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings"
-CHUNK_MAX_WORDS  = 1200          # chunks menores preservam movimentos argumentativos
-CHUNK_OVERLAP    = 220           # mais retomada para textos filosóficos e ensaísticos
 TIMEOUT_SEGUNDOS = 600           # timeout por chamada ao Ollama
 CACHE_DIR        = Path(".cache_indexador")  # evita re-processar chunks já feitos
-MODELO_EMBEDDING_PADRAO = "bge-m3"
-EMBEDDING_BATCH_SIZE = 6
-EMBEDDING_MAX_CHARS = 5000
-PASTAS_IGNORADAS_LOTE = {
-    ".cache_indexador",
-    ".embeddings",
-    ".git",
-    "__pycache__",
-    "fichas",
-    "rato",
-}
-STATUS_INTEGRIDADE_VALIDOS = {
-    "bom-para-roer",
-    "aceitavel-com-ressalvas",
-    "ruim/duvidoso",
-    "sem-integridade",
-}
-
-
-def listar_markdowns_para_roer(pasta: Path, recursivo: bool = False) -> list[Path]:
-    """Lista Markdown de entrada, ignorando pastas geradas pelo próprio Rato."""
-    padrao = "**/*.md" if recursivo else "*.md"
-    return [
-        caminho
-        for caminho in sorted(pasta.glob(padrao))
-        if caminho.is_file() and not any(parte in PASTAS_IGNORADAS_LOTE for parte in caminho.parts)
-    ]
-
-
-def status_integridade_markdown(caminho: Path) -> str:
-    """Lê integridade-md.status do frontmatter, quando existir."""
-    texto = caminho.read_text(encoding="utf-8", errors="replace")
-    match = re.match(r"\A---\s*\n(.*?)\n---\s*\n?", texto, flags=re.DOTALL | re.MULTILINE)
-    if not match:
-        return "sem-integridade"
-    try:
-        meta = yaml.safe_load(match.group(1)) or {}
-    except yaml.YAMLError:
-        return "sem-integridade"
-    if not isinstance(meta, dict):
-        return "sem-integridade"
-    integridade = meta.get("integridade-md") or {}
-    if not isinstance(integridade, dict):
-        return "sem-integridade"
-    status = str(integridade.get("status") or "sem-integridade")
-    return status if status in STATUS_INTEGRIDADE_VALIDOS else "sem-integridade"
-
-
-def filtrar_por_integridade(arquivos: list[Path], status_desejados: list[str]) -> list[Path]:
-    if not status_desejados:
-        return arquivos
-    desejados = set(status_desejados)
-    return [
-        caminho
-        for caminho in arquivos
-        if status_integridade_markdown(caminho) in desejados
-    ]
-
 
 # ─────────────────────────────────────────────
 # 1. LEITURA E METADADOS
@@ -292,6 +215,7 @@ def ler_arquivo(caminho: Path) -> dict:
         "tags":      tags,
         "meta":      meta,
         "corpo":     corpo,
+        "corpo_sha256": hash_texto_sqlite(corpo),
         "tamanho":   len(corpo.split()),
         "rato_id":   meta.get("rato_id"),
         "obra_id":   meta.get("obra_id"),
@@ -301,339 +225,43 @@ def ler_arquivo(caminho: Path) -> dict:
     }
 
 
-def identificar_documento_para_prompt(doc: dict) -> str:
-    """Monta uma identificação curta para orientar o modelo sem poluir a ficha."""
-    meta = doc.get("meta", {})
-    titulo = doc.get("titulo") or doc["caminho"].stem
-    autor = meta.get("author") or meta.get("authors")
-    ano = meta.get("year") or meta.get("ano")
-    lingua = meta.get("lingua") or meta.get("língua") or meta.get("language") or meta.get("lang") or meta.get("idioma")
-
-    partes = []
-    if autor:
-        if isinstance(autor, list):
-            autor = "; ".join(str(a) for a in autor)
-        partes.append(str(autor))
-    if ano:
-        partes.append(str(ano))
-    if lingua:
-        partes.append(f"língua: {lingua}")
-
-    return f"{titulo} — {', '.join(partes)}" if partes else titulo
-
-
-# ─────────────────────────────────────────────
-# 2. CHUNKING
-# ─────────────────────────────────────────────
-
-def quebrar_em_chunks(texto: str, max_palavras: int = CHUNK_MAX_WORDS,
-                      sobreposicao: int = CHUNK_OVERLAP) -> list[str]:
-    """
-    Divide o texto em chunks por parágrafo, respeitando o limite de palavras.
-    Adiciona sobreposição para manter contexto entre chunks.
-    """
-    paragrafos = [p.strip() for p in re.split(r"\n{2,}", texto) if p.strip()]
-    chunks, atual, palavras_atual = [], [], 0
-
-    for par in paragrafos:
-        palavras_par = len(par.split())
-
-        # Parágrafo sozinho já excede o limite — divide por frases
-        if palavras_par > max_palavras:
-            if atual:
-                chunks.append("\n\n".join(atual))
-                atual, palavras_atual = [], 0
-            frases = re.split(r"(?<=[.!?])\s+", par)
-            sub, sub_w = [], 0
-            for frase in frases:
-                fw = len(frase.split())
-                if sub_w + fw > max_palavras and sub:
-                    chunks.append(" ".join(sub))
-                    sub, sub_w = [], 0
-                sub.append(frase)
-                sub_w += fw
-            if sub:
-                chunks.append(" ".join(sub))
-            continue
-
-        if palavras_atual + palavras_par > max_palavras and atual:
-            chunks.append("\n\n".join(atual))
-            # sobreposição: mantém os últimos N palavras no próximo chunk
-            overlap_texto = " ".join(" ".join(atual).split()[-sobreposicao:])
-            atual = [overlap_texto] if overlap_texto else []
-            palavras_atual = len(overlap_texto.split())
-
-        atual.append(par)
-        palavras_atual += palavras_par
-
-    if atual:
-        chunks.append("\n\n".join(atual))
-
-    return chunks or [texto]  # fallback: documento inteiro
-
-
 # ─────────────────────────────────────────────
 # 3. CACHE (evita re-processar)
 # ─────────────────────────────────────────────
 
-def assinatura_inferencia(provedor: str, modelo: str, etapa: str, num_predict: int,
-                          temperature: float, num_ctx: int | None = None,
-                          modo_raciocinio: str | None = None,
-                          parametros_adicionais: dict | None = None, *, think: bool | None = None) -> dict:
-    """Descreve os parâmetros efetivos da requisição, sem incluir prompt ou segredo."""
-    if provedor == "openai":
-        payload = {"endpoint": OPENAI_RESPONSES_URL,
-                   **parametros_responses(modelo, num_predict, temperature)}
-    else:
-        opcoes = {"temperature": temperature, "num_predict": num_predict,
-                  "num_ctx": num_ctx if num_ctx is not None else 8192}
-        if parametros_adicionais:
-            opcoes.update(parametros_adicionais)
-        payload = {"endpoint": OLLAMA_URL, "model": modelo, "stream": False,
-                   "options": opcoes,
-                   "thinking_mode": modo_raciocinio or "backend_default"}
-        if think is not None:
-            payload["think"] = think
-            payload["thinking_mode"] = "on" if think else "off"
-    return {"cache_schema": 2, "provedor": provedor, "modelo": modelo,
-            "etapa": etapa, "requisicao": payload}
-
-
-def hash_chunk(texto: str, modelo: str, prompt_template: str,
-               parametros: dict | None = None) -> str:
-    """Gera chave isolada por conteúdo, prompt, modelo e configuração de inferência."""
-    conteudo = {"modelo": modelo, "prompt": prompt_template, "texto": texto,
-                "parametros_inferencia": parametros}
-    serializado = json.dumps(conteudo, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(serializado.encode()).hexdigest()
-
-
 def cache_ler(chave: str, nome_arquivo: str = "") -> str | None:
-    subpasta = CACHE_DIR / nome_arquivo if nome_arquivo else CACHE_DIR
-    arquivo = subpasta / f"{chave}.txt"
-    if not arquivo.exists():
-        return None
-    try:
-        dados = json.loads(arquivo.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(dados, dict):
-        return None
-    if dados.get("status") not in (None, "ok"):
-        return None
-    # Compatibilidade com cache legado, que guarda o JSON estruturado da etapa.
-    texto = dados.get("texto")
-    if texto is None and "resumo" in dados:
-        texto = json.dumps(dados, ensure_ascii=False)
-    return texto if isinstance(texto, str) and texto.strip() else None
+    return cache_roer.cache_ler(CACHE_DIR, chave, nome_arquivo)
 
 
 def cache_salvar(chave: str, valor: str, nome_arquivo: str = ""):
-    subpasta = CACHE_DIR / nome_arquivo if nome_arquivo else CACHE_DIR
-    gravar_texto(subpasta / f"{chave}.txt", valor)
+    cache_roer.cache_salvar(CACHE_DIR, chave, valor, nome_arquivo)
 
 
+def ler_cache_valido(chave, nome_arquivo, tipo, assinatura):
+    return cache_roer.ler_cache_valido(CACHE_DIR, chave, nome_arquivo, tipo, assinatura)
+
+
+def salvar_cache_valido(chave, dados, nome_arquivo, assinatura):
+    cache_roer.salvar_cache_valido(CACHE_DIR, chave, dados, nome_arquivo, assinatura)
+
+
+def levantar_orcamentos_cache(nome_arquivo: str) -> dict:
+    return cache_roer.levantar_orcamentos_cache(CACHE_DIR, nome_arquivo)
+
+
+def preservar_resposta_diagnostica(chave, resposta, nome_arquivo, **opcoes) -> Path:
+    return cache_roer.preservar_resposta_diagnostica(
+        CACHE_DIR, chave, resposta, nome_arquivo, **opcoes,
+    )
 
 
 # ─────────────────────────────────────────────
-# 5. AGENTE OLLAMA
+# VALIDAÇÃO DO MARKDOWN
 # ─────────────────────────────────────────────
-
-PROMPT_LEITURA_BRUTA = """\
-Leia o trecho abaixo com atenção.
-
-Não faça um resumo escolar.
-Não tente explicar tudo.
-Use apenas o que aparece no trecho.
-
-A tarefa desta etapa é observar o trecho, não fechar a interpretação do texto inteiro.
-Procure produzir matéria-prima útil para a consolidação posterior.
-
-Perguntas de orientação:
-- O que parece acontecer neste trecho?
-- O que parece organizar o argumento local?
-- Que ideia, relação ou passagem precisaria permanecer se 90% do trecho fosse apagado?
-- O que é difícil, estranho, instável ou potencialmente central?
-- Que autores, obras, exemplos ou casos são mobilizados?
-
-Não confunda frequência com centralidade.
-Um termo pode aparecer muitas vezes e ainda assim ser secundário.
-Um conceito pode aparecer pouco e ainda assim organizar o trecho.
-
-Prefira poucos elementos bem observados a listas longas.
-Quando houver dúvida, marque como hipótese ou centralidade instável.
-Não copie os enunciados do template na resposta.
-
-Preserve termos técnicos importantes no idioma original quando necessário.
-Se o trecho for bibliografia, agradecimentos, ficha catalográfica, lista de links ou notas editoriais, classifique como MATERIAL PARATEXTUAL.
-
-Identificação do texto: "{titulo}".
-Este é o trecho {parte_atual} de {total_partes}.
-
-Formato obrigatório:
-
-LEITURA-BRUTA:
-
-MOVIMENTO:
-o que parece acontecer ou se reorganizar neste trecho, com [Parte {parte_atual}]
-
-CONCEITOS-ESTRUTURANTES:
-poucos conceitos, relações ou problemas sem os quais o argumento local perderia sua forma, com [Parte {parte_atual}]
-
-ZONAS-DENSAS:
-passagens, ideias, tensões ou termos difíceis, estranhos, instáveis ou potencialmente centrais, com [Parte {parte_atual}]
-
-REFERÊNCIAS:
-autores, obras, exemplos, casos, imagens ou situações mobilizadas no trecho, se houver, com [Parte {parte_atual}]
-
-PALAVRAS-CHAVE:
-até 8 termos relevantes separados por vírgula
-
----
-TRECHO:
-{chunk}
-"""
-
-PROMPT_INTERMEDIARIO = """\
-Você está aproximando leituras locais de um mesmo texto chamado "{titulo}".
-
-As unidades abaixo cobrem: {escopo}.
-
-Não tente fechar o sentido do texto inteiro.
-Procure apenas o que retorna, o que se conecta e o que parece ganhar peso entre essas partes.
-
-Formato obrigatório:
-
-PARTES-COBERTAS:
-liste as partes cobertas, por exemplo: [Parte 1], [Parte 2]
-
-RECORRÊNCIAS:
-conceitos, termos ou problemas que retornam entre as partes
-
-RELAÇÕES:
-relações conceituais que parecem ligar as partes
-
-PASSAGENS-DENSAS:
-frases ou ideias difíceis que parecem importantes
-
-ZONAS-DE-BAIXA-CONFIANÇA:
-conceitos ou relações ainda instáveis, mas possivelmente centrais
-
-AUTORES-OBRAS:
-preserve todos os autores e obras citados nas leituras anteriores, sem omitir nenhum
-
-PALAVRAS-CHAVE-INTERMEDIARIAS:
-termos relevantes separados por vírgula. Exemplo: environment, Umwelt, feedback
-
----
-LEITURAS:
-{leituras}
-"""
-
-PROMPT_CONSOLIDAR = """\
-Você está consolidando rastros de leitura de um texto chamado "{titulo}".
-
-Não use conhecimento externo.
-Não transforme hipótese em certeza.
-Não tente produzir uma interpretação definitiva.
-Não tente tornar o texto mais coerente, sistemático ou conclusivo do que ele parece ser.
-
-A tarefa desta etapa não é decidir o que é mais importante no texto.
-A tarefa é reorganizar em prosa os rastros encontrados nas leituras-brutas para que possam ser reencontrados mais tarde.
-
-Imagine alguém retornando a esta ficha daqui a dois anos.
-O objetivo não é substituir o texto original.
-O objetivo é reavivar algo que possa ter sido esquecido.
-
-Não confunda recorrência com centralidade.
-Um termo pode aparecer muitas vezes e ainda assim ser secundário.
-Um conceito pode aparecer pouco e ainda assim merecer preservação.
-
-Não ranqueie conceitos.
-Não escolha uma tese central.
-Não transforme a ficha em resumo escolar.
-Não apresente conclusões fechadas.
-
-Quando houver dúvida:
-- preserve a dúvida;
-- indique a incerteza;
-- não feche a interpretação.
-
-Use exatamente os títulos abaixo.
-Toda afirmação substantiva deve manter referência [Parte N] quando a parte puder ser identificada.
-
-Formato obrigatório:
-
-**Movimento geral**
-Descreva em prosa o percurso do texto.
-
-Acompanhe o movimento das partes sem reduzir o texto a uma tese única.
-Procure mostrar o que parece acontecer, que problemas surgem, que deslocamentos ocorrem e que questões ganham ou perdem presença ao longo da leitura.
-
-**Rastros preservados**
-Percorra o material de leitura fornecido, com atenção especial às zonas densas ou passagens densas e às palavras-chave.
-
-Não decida quais são os conceitos mais importantes.
-Não descarte elementos apenas porque aparecem pouco.
-Não transforme as zonas densas em explicações definitivas.
-
-Procure preservar:
-- conceitos, relações ou problemas que aparecem no material de leitura fornecido;
-- passagens difíceis, estranhas ou instáveis;
-- autores, obras, exemplos, casos, imagens ou situações registradas no material de leitura fornecido;
-- termos técnicos no idioma original quando forem relevantes;
-- tensões que ainda não precisam ser resolvidas;
-- elementos que parecem merecer retorno futuro.
-
-Escreva em parágrafos curtos.
-Apresente os rastros preservados em blocos de prosa fragmentária, sem usar conectivos de conclusão ou pacificação como "portanto", "dessa forma" ou "com isso".
-Cada parágrafo pode reunir rastros próximos, mas sem forçar uma síntese única.
-Use referências [Parte N].
-
-**Referências mobilizadas**
-Reorganize em prosa os autores, obras, exemplos, casos, imagens ou situações citadas no material de leitura fornecido.
-Não omita uma referência registrada no material fornecido apenas porque ela parece lateral.
-
-Não agrupe tudo numa lista genérica.
-Quando a função da referência estiver clara, indique como ela participa do trecho.
-Quando não estiver clara, preserve apenas o rastro e indique a incerteza.
-
-Use referências [Parte N].
-
-**Perguntas abertas**
-Registre perguntas que permanecem após a leitura.
-
-Prefira perguntas geradas pelo próprio texto ou pelas zonas densas.
-Não responda às perguntas.
-
-**Riscos de redução**
-Indique como o texto poderia ser achatado por uma leitura rápida.
-
-O que provavelmente se perderia nessa redução?
-Use referências [Parte N] quando possível.
-
-**Rastros para retomar mais tarde**
-Liste poucos elementos que podem merecer retorno futuro.
-
-Podem ser conceitos, autores, passagens, tensões, perguntas ou relações ainda pouco claras.
-Não explique excessivamente.
-Preserve-os como rastros de investigação.
-
-PALAVRAS-CHAVE-FINAIS:
-termos relevantes separados por vírgula. Exemplo: ensaio, reificação, anacronismo, crítica imanente
-
----
-MATERIAL DE LEITURA:
-{leitura_bruta}
-"""
-
 
 SECOES_LEITURA_BRUTA = ["MOVIMENTO", "CONCEITOS-ESTRUTURANTES", "ZONAS-DENSAS", "REFERÊNCIAS", "PALAVRAS-CHAVE"]
 
 
-GRUPO_MAX_PARTES = 3
-MAX_UNIDADES_FINAIS = 3
-MAX_RODADAS_SINTESE = 6
 FICHA_TITULOS_OBRIGATORIOS = [
     "**Movimento geral**",
     "**Rastros preservados**",
@@ -792,6 +420,7 @@ def normalizar_leitura_parcial(resposta: str, parte: int) -> tuple[str, list[str
 
 
 def validar_sintese_intermediaria(texto: str, unidades: list[tuple[str, str]]) -> None:
+    """Contrato legado: leitura de resultados históricos, sem nova geração."""
     rotulos = ["PARTES-COBERTAS", "RECORRÊNCIAS", "RELAÇÕES", "PASSAGENS-DENSAS",
                "ZONAS-DE-BAIXA-CONFIANÇA", "AUTORES-OBRAS", "PALAVRAS-CHAVE-INTERMEDIARIAS"]
     secoes = extrair_secoes_obrigatorias(texto, rotulos)
@@ -808,67 +437,34 @@ def validar_sintese_intermediaria(texto: str, unidades: list[tuple[str, str]]) -
                            "PALAVRAS-CHAVE-INTERMEDIARIAS")
 
 
-def _registrar_evento_doc(evento: dict, ctx_doc: ContextoDocumento | None = None) -> None:
-    if ctx_doc is None:
-        return
-    ctx_doc.metricas_etapas.append(evento)
-    ctx_doc.ultima_etapa = evento
-    if ctx_doc.execucao is not None:
-        with ctx_doc.execucao.metricas_lock:
-            ctx_doc.execucao.metricas_etapas.append(evento)
-
-
-def _eventos_documento(ctx_doc: ContextoDocumento) -> list[dict]:
-    return [m.copy() for m in ctx_doc.metricas_etapas]
-
-
-def _marcar_aviso_etapa(ctx_doc: ContextoDocumento | None, aviso: str) -> None:
-    if ctx_doc is None:
-        return
-    if ctx_doc.execucao is not None:
-        with ctx_doc.execucao.metricas_lock:
-            ctx_doc.ultima_etapa["aviso"] = aviso
-            ctx_doc.ultima_etapa["estado_integridade"] = "requer_revisao"
-    else:
-        ctx_doc.ultima_etapa["aviso"] = aviso
-        ctx_doc.ultima_etapa["estado_integridade"] = "requer_revisao"
-
-
-def registrar_etapa(modelo: str, provedor: str, etapa: str, pedido: dict, resposta: dict,
-                    inicio: float, resposta_visivel: str, tentativa: int,
-                    inicio_monitor: float | None = None,
-                    *, ctx_doc: ContextoDocumento | None = None) -> None:
-    uso = resposta.get("usage") or {}
-    monitor = ctx_doc.execucao.monitor if (ctx_doc is not None and ctx_doc.execucao is not None) else None
-    evento = {
-        "arquivo": ctx_doc.arquivo if ctx_doc is not None else None,
-        "modelo": modelo, "provedor": provedor, "etapa": etapa,
-        "parametros": pedido,
-        "quantizacao": resposta.get("quantization") or resposta.get("model_info"),
-        "contexto_configurado": (pedido.get("options") or pedido).get("num_ctx"),
-        "tokens_entrada": int(uso.get("input_tokens") or resposta.get("prompt_eval_count") or 0),
-        "tokens_saida": int(uso.get("output_tokens") or resposta.get("eval_count") or 0),
-        "tokens_raciocinio": int((uso.get("output_tokens_details") or {}).get("reasoning_tokens") or 0),
-        "tokens_cache_entrada": int((uso.get("input_tokens_details") or {}).get("cached_tokens") or 0),
-        "motivo_fim": resposta.get("done_reason") or resposta.get("status"),
-        "caracteres_resposta": len(resposta_visivel),
-        "caracteres_raciocinio": len(resposta.get("thinking") or ""),
-        "duracao_s": round(time.perf_counter() - inicio, 4),
-        "tempo_carregamento_s": round((resposta.get("load_duration") or 0) / 1e9, 4),
-        "tempo_prompt_s": round((resposta.get("prompt_eval_duration") or 0) / 1e9, 4),
-        "tempo_geracao_s": round((resposta.get("eval_duration") or 0) / 1e9, 4),
-        "tokens_por_segundo": round(
-            int(uso.get("output_tokens") or resposta.get("eval_count") or 0)
-            / max((resposta.get("eval_duration") or 0) / 1e9, 0.000001), 3
-        ) if (resposta.get("eval_duration") or uso.get("output_tokens")) else None,
-        "memoria_pico_ollama_bytes": resposta.get("max_memory"),
-        "metricas_sistema_etapa": (
-            monitor.snapshot_etapa(inicio_monitor, time.perf_counter())
-            if provedor == "ollama" and inicio_monitor is not None and monitor else None
-        ),
-        "tentativa": tentativa,
-    }
-    _registrar_evento_doc(evento, ctx_doc)
+def validar_condensacao_markdown(texto: str, unidades: list[tuple[str, str]]) -> None:
+    entrada = "\n\n---\n\n".join(f"{rotulo}\n{conteudo}" for rotulo, conteudo in unidades)
+    if len(texto.encode("utf-8")) >= len(entrada.encode("utf-8")):
+        raise FalhaGeracao("Condensação sem redução de volume")
+    rotulos = ["PARTES-COBERTAS", "MOVIMENTO", "CONCEITOS-ESTRUTURANTES",
+               "ZONAS-DENSAS", "REFERÊNCIAS", "PALAVRAS-CHAVE"]
+    secoes = extrair_secoes_obrigatorias(texto, rotulos)
+    if set(secoes) != set(rotulos):
+        raise FalhaGeracao("Condensação sem as cinco dimensões e a cobertura")
+    esperadas = set(partes_em_unidades(unidades))
+    declaradas = {int(n) for n in re.findall(r"\[Parte\s+(\d+)\]", secoes["PARTES-COBERTAS"])}
+    if declaradas != esperadas:
+        raise FalhaGeracao("Partes declaradas divergentes na condensação")
+    for rotulo in rotulos[1:]:
+        entrada_partes = set()
+        for identificador, conteudo in unidades:
+            origem = extrair_secoes_obrigatorias(conteudo, rotulos[1:]).get(rotulo, "")
+            if origem.strip() and not conteudo_indica_ausencia(origem):
+                partes_origem = {int(n) for n in re.findall(r"\[Parte\s+(\d+)\]", origem)}
+                if not partes_origem:
+                    partes_origem = {int(n) for n in re.findall(r"\[Parte\s+(\d+)\]", identificador)}
+                entrada_partes.update(partes_origem)
+        saida = secoes[rotulo]
+        if entrada_partes and (not saida.strip() or conteudo_indica_ausencia(saida)):
+            raise FalhaGeracao(f"Dimensão perdida na condensação: {rotulo}")
+        saida_partes = {int(n) for n in re.findall(r"\[Parte\s+(\d+)\]", saida)}
+        if entrada_partes != saida_partes or not saida_partes <= esperadas:
+            raise FalhaGeracao(f"Atribuições divergentes na condensação: {rotulo}")
 
 
 class MonitorRecursos:
@@ -998,187 +594,30 @@ class MonitorRecursos:
         return self.dados
 
 
-def validar_texto_modelo(texto: str, resposta: dict, provedor: str) -> tuple[str, list[str]]:
-    if not texto.strip():
-        detalhes = []
-        if resposta.get("thinking"):
-            detalhes.append("há raciocínio interno, mas não há resposta visível")
-        motivo = resposta.get("done_reason") or resposta.get("status")
-        if motivo:
-            detalhes.append(f"motivo de encerramento: {motivo}")
-        raise FalhaGeracao("Resposta vazia do modelo" + (f" ({'; '.join(detalhes)})" if detalhes else ""))
-    avisos = []
-    motivo = resposta.get("done_reason")
-    if motivo in {"length", "max_output_tokens"} or resposta.get("status") == "incomplete":
-        avisos.append(f"resposta potencialmente truncada ({motivo or resposta.get('status')})")
-    if provedor == "ollama" and resposta.get("done") is False:
-        raise FalhaGeracao("Resposta Ollama incompleta; resultado não será usado")
-    if provedor == "openai" and resposta.get("status") != "completed":
-        raise FalhaGeracao("Resposta OpenAI incompleta; resultado não será usado",
-                           {"motivo_fim": resposta.get("incomplete_details"),
-                            "caracteres_resposta": len(texto)})
-    return texto.strip(), avisos
-
-
 def chamar_ollama(
     prompt: str, modelo: str, tentativas: int = 3, num_predict: int = ORCAMENTO_LEITURA,
     num_ctx: int = 8192, temperature: float = 0.2, etapa: str = "texto",
     think: bool | None = None, *, ctx_doc: ContextoDocumento | None = None,
 ) -> str:
-    options = {"temperature": temperature, "num_predict": num_predict, "num_ctx": num_ctx}
-    parametros_registro = dict(options)
-    if think is not None:
-        parametros_registro["think"] = think
-    parametros_registro["thinking_mode"] = "backend_default" if think is None else ("on" if think else "off")
-    ultimo_erro: Exception | None = None
-    registro_erro_final: dict = {}
-    for tentativa in range(tentativas):
-        inicio = time.perf_counter()
-        monitor = ctx_doc.execucao.monitor if (ctx_doc is not None and ctx_doc.execucao is not None) else None
-        inicio_monitor = monitor.marcar() if monitor else None
-        dados = {}
-        try:
-            dados = ollama_gerar(
-                prompt,
-                modelo,
-                options=options,
-                think=think,
-                timeout=TIMEOUT_SEGUNDOS,
-                url=OLLAMA_URL,
-            )
-            texto, avisos = validar_texto_modelo(dados.get("response", ""), dados, "ollama")
-            registrar_etapa(modelo, "ollama", etapa, parametros_registro, dados, inicio,
-                            texto, tentativa + 1, inicio_monitor, ctx_doc=ctx_doc)
-            for aviso in avisos:
-                _marcar_aviso_etapa(ctx_doc, aviso)
-            return texto
-        except (requests.RequestException, ValueError, FalhaGeracao) as erro:
-            ultimo_erro = erro
-            if isinstance(erro, FalhaGeracao):
-                dados_erro = dados
-                erro.registro.update({
-                    "tokens_entrada": int(dados_erro.get("prompt_eval_count") or 0),
-                    "tokens_saida": int(dados_erro.get("eval_count") or 0),
-                    "caracteres_raciocinio": len(dados_erro.get("thinking") or ""),
-                    "motivo_fim": dados_erro.get("done_reason"),
-                    "duracao_s": round(time.perf_counter() - inicio, 4),
-                })
-                erro.registro.setdefault("modelo", modelo)
-                erro.registro.setdefault("provedor", "ollama")
-                erro.registro.setdefault("etapa", etapa)
-                erro.registro.setdefault("parametros", parametros_registro)
-                erro.registro.setdefault("tentativa", tentativa + 1)
-                if etapa in {"ficha_final", "ficha_final_retentativa"} and "response" in dados:
-                    arquivo = Path(_arquivo_doc(ctx_doc) or "").stem
-                    assinatura = assinatura_chamada(
-                        "ollama", modelo, etapa, num_predict=num_predict, temperature=temperature,
-                        num_ctx=num_ctx, think=think,
-                    )
-                    chave = hash_chunk("", f"ollama:{modelo}", prompt, assinatura)
-                    preservar_resposta_diagnostica(
-                        chave, dados.get("response") or "", arquivo, tipo="geracao_rejeitada",
-                        etapa=etapa, causa=descrever_falha_geracao(erro),
-                        assinatura=assinatura, geracao=erro.registro, ctx_doc=ctx_doc,
-                    )
-            if monitor and inicio_monitor is not None:
-                registro_erro = getattr(erro, "registro", {})
-                registro_erro["metricas_sistema_etapa"] = monitor.snapshot_etapa(
-                    inicio_monitor, time.perf_counter()
-                )
-                registro_erro_final = registro_erro
-                if isinstance(erro, FalhaGeracao):
-                    erro.registro = registro_erro
-            elif isinstance(erro, FalhaGeracao):
-                registro_erro_final = erro.registro
-            if tentativa < tentativas - 1:
-                causa = descrever_falha_geracao(erro)
-                print(f"    ! {etapa}: nova tentativa {tentativa + 2}/{tentativas} após {causa}")
-                time.sleep(3 * (tentativa + 1))
-    raise FalhaGeracao(f"Ollama falhou após {tentativas} tentativas: {ultimo_erro}",
-                       {"modelo": modelo, "provedor": "ollama", "etapa": etapa,
-                        "parametros": parametros_registro, **registro_erro_final})
+    return inferencia_roer.chamar_ollama(
+        prompt, modelo, tentativas, num_predict, num_ctx, temperature, etapa, think,
+        ctx_doc=ctx_doc, gerar=ollama_gerar, timeout=TIMEOUT_SEGUNDOS, url=OLLAMA_URL,
+        diagnosticar=preservar_resposta_diagnostica,
+    )
 
 
 def chamar_openai(
     prompt: str, modelo: str, tentativas: int = 1, num_predict: int = ORCAMENTO_LEITURA,
     temperature: float = 0.2, etapa: str = "texto", *, ctx_doc: ContextoDocumento | None = None,
 ) -> str:
-    payload = {**parametros_responses(modelo, num_predict, temperature), "input": prompt}
-    inicio = time.perf_counter()
-    ctx_exec = ctx_doc.execucao if ctx_doc is not None else None
-    try:
-        dados = solicitar_resposta(payload, TIMEOUT_SEGUNDOS)
-        registrar_uso_openai(dados, "texto", modelo, ctx_execucao=ctx_exec)
-        if dados.get("status") == "incomplete":
-            parcial = extrair_texto_openai(dados)
-            detalhes = dados.get("incomplete_details")
-            motivo = (detalhes or {}).get("reason")
-            mensagem = "Resposta OpenAI incompleta antes da validação estrutural"
-            if motivo:
-                mensagem += f" (motivo da API: {motivo})"
-            registrar_etapa(modelo, "openai", etapa, payload, dados, inicio, parcial, 1, ctx_doc=ctx_doc)
-            if ctx_doc is not None:
-                ctx_doc.ultima_etapa["incomplete_details"] = detalhes
-            meta = {campo: dados[campo] for campo in (
-                "id", "model", "status", "incomplete_details", "usage", "error", "created_at",
-            ) if campo in dados}
-            meta["max_output_tokens_solicitado"] = num_predict
-            arquivo = Path((ctx_doc.arquivo if ctx_doc is not None else None) or "").stem
-            chave = hash_chunk("", f"openai:{modelo}", prompt, {"max_output_tokens": num_predict})
-            destino = preservar_resposta_diagnostica(
-                chave, parcial, arquivo, tipo="openai_incomplete", etapa=etapa,
-                causa=mensagem, api=meta, ctx_doc=ctx_doc,
-            )
-            erro = FalhaGeracao(mensagem, {"incomplete_details": detalhes,
-                                          "resposta_diagnostica": str(destino)})
-            raise erro
-        texto, avisos = validar_texto_modelo(extrair_texto_openai(dados), dados, "openai")
-        registrar_etapa(modelo, "openai", etapa, payload, dados, inicio, texto, 1, ctx_doc=ctx_doc)
-        for aviso in avisos:
-            _marcar_aviso_etapa(ctx_doc, aviso)
-        return texto
-    except FalhaGeracao as erro:
-        erro.registro.update({"modelo": modelo, "provedor": "openai", "etapa": etapa,
-                              "duracao_s": round(time.perf_counter() - inicio, 4),
-                              "tokens_entrada": (locals().get("dados", {}).get("usage") or {}).get("input_tokens"),
-                              "tokens_saida": (locals().get("dados", {}).get("usage") or {}).get("output_tokens"),
-                              "tokens_raciocinio": ((locals().get("dados", {}).get("usage") or {}).get("output_tokens_details") or {}).get("reasoning_tokens"),
-                              "caracteres_resposta": len(extrair_texto_openai(locals().get("dados", {}))),
-                              "motivo_fim": locals().get("dados", {}).get("status")})
-        raise
-    except (requests.RequestException, ValueError) as erro:
-        raise FalhaGeracao(f"OpenAI falhou. Nova chamada não será iniciada automaticamente: {erro}",
-                           {"modelo": modelo, "provedor": "openai", "etapa": etapa}) from erro
+    return inferencia_roer.chamar_openai(
+        prompt, modelo, num_predict, temperature, etapa, ctx_doc=ctx_doc,
+        solicitar=solicitar_resposta, timeout=TIMEOUT_SEGUNDOS,
+        registrar_uso=registrar_uso_openai, diagnosticar=preservar_resposta_diagnostica,
+    )
 
 
-def chamar_modelo_leitura(
-    prompt: str,
-    provedor: str,
-    modelo: str,
-    num_predict: int = ORCAMENTO_LEITURA,
-    temperature: float = 0.2,
-    etapa: str = "leitura",
-    think: bool | None = None,
-    *,
-    ctx_doc: ContextoDocumento | None = None,
-) -> str:
-    if provedor == "openai":
-        return chamar_openai(prompt, modelo, num_predict=num_predict, temperature=temperature, etapa=etapa, ctx_doc=ctx_doc)
-    return chamar_ollama(prompt, modelo, num_predict=num_predict, temperature=temperature, etapa=etapa, think=think, ctx_doc=ctx_doc)
-
-
-def chamar_modelo_ficha(
-    prompt: str,
-    provedor: str,
-    modelo: str,
-    num_predict: int = ORCAMENTO_FICHA,
-    num_ctx: int = 16384,
-    temperature: float = 0.5,
-    etapa: str = "consolidacao",
-    think: bool | None = None,
-    *,
-    ctx_doc: ContextoDocumento | None = None,
-) -> str:
+def _gerar_texto(prompt, provedor, modelo, *, num_predict, num_ctx, temperature, etapa, think, ctx_doc):
     if provedor == "openai":
         return chamar_openai(prompt, modelo, num_predict=num_predict, temperature=temperature, etapa=etapa, ctx_doc=ctx_doc)
     return chamar_ollama(
@@ -1193,388 +632,36 @@ def chamar_modelo_ficha(
     )
 
 
-def assinatura_chamada(provedor: str, modelo: str, etapa: str, *,
-                       num_predict: int, temperature: float,
-                       num_ctx: int | None = None, think: bool | None = None) -> dict:
-    """Gera a identidade de cache com os mesmos argumentos do adaptador de modelo."""
-    return assinatura_inferencia(provedor, modelo, etapa, num_predict, temperature, num_ctx, think=think)
-
-
-def chamar_ollama_embeddings(textos: list[str], modelo: str) -> list[list[float]]:
-    """Gera embeddings em sublotes para evitar estouro no Ollama."""
-    return ollama_embeddings(
-        textos,
-        modelo,
-        batch_size=EMBEDDING_BATCH_SIZE,
-        timeout=TIMEOUT_SEGUNDOS,
-        url=OLLAMA_EMBED_URL,
-        url_legado=OLLAMA_EMBED_LEGACY_URL,
-        post_fn=requests.post,
-        sleep_fn=time.sleep,
-    )
-
-
-def chamar_openai_embeddings(
-    textos: list[str], modelo: str, tentativas: int = 3, *, ctx_execucao: ContextoExecucao | None = None
-) -> list[list[float]]:
-    """Divide pedidos por orçamento conservador de bytes UTF-8 (tokens <= bytes)."""
-    def _enviar_lote(sub: list[str], m: str, t: int) -> list[list[float]]:
-        if ctx_execucao is not None:
-            return chamar_openai_embeddings_lote(sub, m, t, ctx_execucao=ctx_execucao)
-        return chamar_openai_embeddings_lote(sub, m, t)
-
-    return openai_embeddings(
-        textos,
-        modelo,
-        tentativas=tentativas,
-        lote_fn=_enviar_lote,
-    )
-
-
-def chamar_openai_embeddings_lote(
-    textos: list[str], modelo: str, tentativas: int = 3, *, ctx_execucao: ContextoExecucao | None = None
-) -> list[list[float]]:
-    """Envia um sublote e preserva o diagnóstico de erros HTTP permanentes."""
-    ctx_exec = ctx_execucao or ContextoExecucao()
-
-    def _registrar(corpo_resposta: dict, embeddings: list[list[float]]) -> None:
-        registrar_uso_openai(corpo_resposta, "embedding", modelo, ctx_execucao=ctx_exec)
-        if embeddings:
-            ctx_exec.uso_openai["dimensoes_embedding"] = len(embeddings[0])
-
-    return openai_embeddings_lote(
-        textos,
-        modelo,
-        tentativas=tentativas,
-        timeout=TIMEOUT_SEGUNDOS,
-        url=OPENAI_EMBEDDINGS_URL,
-        ao_registrar=_registrar,
-        post_fn=requests.post,
-        sleep_fn=time.sleep,
-    )
-
-
-def chamar_embeddings(
-    textos: list[str], provedor: str, modelo: str, *, ctx_execucao: ContextoExecucao | None = None
-) -> list[list[float]]:
-    if provedor == "openai":
-        return chamar_openai_embeddings(textos, modelo, ctx_execucao=ctx_execucao)
-    return chamar_ollama_embeddings(textos, modelo)
-
-
-def preparar_texto_embedding(texto: str, limite: int = EMBEDDING_MAX_CHARS) -> str:
-    """Limita textos longos para caber no contexto do modelo de embedding."""
-    texto = texto.strip()
-    if len(texto) <= limite:
-        return texto
-    inicio = int(limite * 0.7)
-    fim = limite - inicio
-    return texto[:inicio].rstrip() + "\n[...]\n" + texto[-fim:].lstrip()
-
-
-def conectar_sqlite_busca(db_path: Path) -> sqlite3.Connection:
-    """Abre o banco de busca textual e garante o schema FTS."""
-    conn = conectar_sqlite(db_path, criar_diretorio=True)
-    criar_schema_sqlite_busca(conn)
-    return conn
-
-
-def criar_schema_sqlite_busca(conn: sqlite3.Connection) -> None:
-    """Schema compatível com o farejar.py para busca textual em chunks."""
-    criar_schema_fts(conn, incluir_aprendizados=False)
-
-
-def hash_texto_sqlite(texto: str) -> str:
-    return hashlib.sha256(texto.encode("utf-8")).hexdigest()
-
-
-def indexar_chunks_sqlite(doc: dict, chunks: list[str], db_path: Path) -> Path:
-    """Indexa os chunks originais em SQLite FTS, sem gerar embeddings."""
-    conn = conectar_sqlite_busca(db_path)
-    caminho = str(doc["caminho"])
-    corpo = doc.get("corpo", "")
-    doc_hash = hash_texto_sqlite(corpo)
-    agora = datetime.now().isoformat(timespec="seconds")
-    meta = dict(doc.get("meta", {}))
-    meta.pop(ESPACO_VETORIAL_SQLITE, None)
-    preservar_vetores = False
-
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        existente = conn.execute(
-            "SELECT id, hash, meta_json FROM documentos WHERE caminho = ?",
-            (caminho,),
-        ).fetchone()
-
-        if existente:
-            documento_id = existente["id"]
-            anteriores = chunks_indexados(conn, documento_id)
-            preservar_vetores = any(linha["embedding_json"] is not None for linha in anteriores)
-            if preservar_vetores:
-                identidade_anterior = [(linha["parte"], linha["texto"], linha["hash"]) for linha in anteriores]
-                identidade_nova = [(parte, texto, hash_texto_sqlite(texto))
-                                   for parte, texto in enumerate(chunks, 1)]
-                if identidade_anterior != identidade_nova:
-                    raise RuntimeError("Conflito de granularidade: o índice SQLite contém embeddings; "
-                                       "os chunks e vetores existentes foram preservados.")
-                espaco = json.loads(existente["meta_json"]).get(ESPACO_VETORIAL_SQLITE)
-                if espaco is not None:
-                    meta[ESPACO_VETORIAL_SQLITE] = espaco
-            conn.execute(
-                """
-                UPDATE documentos
-                   SET titulo = ?, tipo = ?, hash = ?, palavras = ?, meta_json = ?, atualizado_em = ?,
-                       obra_id = COALESCE(?, obra_id), papel = COALESCE(?, papel),
-                       deriva_de_documento_id = COALESCE(?, deriva_de_documento_id),
-                       identidade_status = COALESCE(?, identidade_status)
-                 WHERE id = ?
-                """,
-                (
-                    doc["titulo"],
-                    "referencia",
-                    doc_hash,
-                    len(corpo.split()),
-                    json.dumps(meta, ensure_ascii=False),
-                    agora,
-                    doc.get("obra_id"),
-                    validar_papel(doc["papel"]) if doc.get("papel") else None,
-                    doc.get("deriva_de_documento_id"),
-                    "confirmada" if doc.get("obra_id") is not None else None,
-                    documento_id,
-                ),
-            )
-        else:
-            conn.commit()
-            obra_id = doc.get("obra_id")
-            rato_id = doc.get("rato_id")
-            papel = doc.get("papel")
-            if obra_id is None:
-                obra_id, rato_id = criar_obra(conn)
-                papel = "fonte_textual"
-                identidade_status = "confirmada"
-            else:
-                papel = validar_papel(papel)
-                identidade_status = "confirmada"
-            cur = conn.execute(
-                """
-                INSERT INTO documentos (
-                    caminho, titulo, tipo, hash, palavras, meta_json, atualizado_em,
-                    obra_id, papel, deriva_de_documento_id, identidade_status
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    caminho,
-                    doc["titulo"],
-                    "referencia",
-                    doc_hash,
-                    len(corpo.split()),
-                    json.dumps(meta, ensure_ascii=False),
-                    agora,
-                    obra_id,
-                    papel or "outro",
-                    doc.get("deriva_de_documento_id"),
-                    identidade_status,
-                ),
-            )
-            documento_id = cur.lastrowid
-
-        if existente:
-            identidade = conn.execute(
-                "SELECT obra_id, papel FROM documentos WHERE id = ?", (documento_id,)
-            ).fetchone()
-            if identidade and identidade["obra_id"] is not None:
-                doc["obra_id"] = identidade["obra_id"]
-                doc["papel"] = identidade["papel"]
-
-        # A fonte nova é a única criação automática nesta etapa. Documentos
-        # já existentes sem identidade permanecem legados e não são migrados.
-        if not existente and doc.get("obra_id") is None:
-            doc["obra_id"] = obra_id
-            doc["rato_id"] = rato_id
-            doc["papel"] = "fonte_textual"
-        doc["documento_id"] = documento_id
-        if doc.get("obra_id") is not None and not doc.get("rato_id"):
-            row = conn.execute("SELECT rato_id FROM obras WHERE id = ?", (doc["obra_id"],)).fetchone()
-            if row:
-                doc["rato_id"] = row["rato_id"]
-
-        if preservar_vetores:
-            sincronizar_metadados_fts_documento(
-                conn, documento_id=documento_id, titulo=doc["titulo"], tipo="referencia",
-            )
-        else:
-            substituir_chunks_documento(
-                conn,
-                documento_id=documento_id,
-                caminho=caminho,
-                titulo=doc["titulo"],
-                tipo="referencia",
-                chunks=chunks,
-                hash_fn=hash_texto_sqlite,
-            )
-
-        conn.commit()
-    finally:
-        conn.close()
-
-    return db_path
-
-
-def gerar_embeddings_documento(
-    doc: dict,
-    leituras: list[str],
-    pasta_embeddings: Path,
-    modelo_embedding: str,
-    provedor_embedding: str = "ollama",
+def chamar_modelo_leitura(
+    prompt: str,
+    provedor: str,
+    modelo: str,
+    num_predict: int = ORCAMENTO_LEITURA,
+    temperature: float = 0.2,
+    etapa: str = "leitura",
+    think: bool | None = None,
     *,
     ctx_doc: ContextoDocumento | None = None,
-) -> Path:
-    """Gera embeddings em lote apenas para leituras brutas."""
-    from embeddings_store import bloquear_jsonl, identidade, validar_vetor
-
-    pasta_embeddings.mkdir(parents=True, exist_ok=True)
-    saida = pasta_embeddings / f"{doc['caminho'].stem}.jsonl"
-    if not leituras:
-        raise ValueError("Nenhuma leitura para gerar embeddings")
-
-    registros_sem_embedding = []
-    textos = []
-    data = datetime.now().strftime("%Y-%m-%d")
-    for i, leitura in enumerate(leituras, start=1):
-        texto_embedding = preparar_texto_embedding(leitura)
-        registros_sem_embedding.append({
-            "caminho": str(doc["caminho"]),
-            "titulo": doc["titulo"],
-            "parte": i,
-            "tipo": "leitura-bruta",
-            "provedor_embedding": provedor_embedding,
-            "modelo_embedding": modelo_embedding,
-            "data_indexacao": data,
-            "texto": texto_embedding,
-            "texto_hash": hashlib.md5(leitura.encode()).hexdigest(),
-            "texto_embedding_hash": hashlib.md5(texto_embedding.encode()).hexdigest(),
-            "texto_embedding_chars": len(texto_embedding),
-            "texto_truncado_para_embedding": len(texto_embedding) < len(leitura.strip()),
-            "palavras": len(leitura.split()),
-        })
-        registros_sem_embedding[-1]["papel"] = "leitura"
-        for campo in ("rato_id", "obra_id", "documento_id", "deriva_de_documento_id"):
-            if doc.get(campo) is not None:
-                registros_sem_embedding[-1][campo] = doc[campo]
-        textos.append(texto_embedding)
-
-    ctx_exec = ctx_doc.execucao if ctx_doc is not None else None
-    with bloquear_jsonl(saida):
-        dimensoes = None
-        if saida.exists():
-            with saida.open(encoding="utf-8") as existente:
-                for linha in existente:
-                    if not linha.strip():
-                        continue
-                    anterior = json.loads(linha)
-                    if anterior.get("embeddings_adicionais"):
-                        raise RuntimeError("JSONL possui embeddings adicionais; regeneracao recusada para nao apaga-los. Use --backfill-jsonl.")
-                    origem = anterior.get("provedor_embedding")
-                    modelo = anterior.get("modelo_embedding")
-                    if origem is None and modelo == "bge-m3":
-                        origem = "ollama"
-                    if (origem, modelo) != (provedor_embedding, modelo_embedding):
-                        raise ValueError("JSONL pertence a outro espaço vetorial")
-                    caminho_anterior = anterior.get("caminho") or anterior.get("arquivo")
-                    if not caminho_anterior or Path(caminho_anterior).resolve() != doc["caminho"].resolve():
-                        raise ValueError("JSONL pertence a outra fonte ou não identifica a origem")
-                    vetor = anterior.get("embedding")
-                    if dimensoes is None and isinstance(vetor, list) and vetor:
-                        dimensoes = len(vetor)
-                    if dimensoes is not None and isinstance(vetor, list) and vetor and len(vetor) != dimensoes:
-                        raise ValueError("JSONL existente possui dimensões incompatíveis")
-
-        parametros = {"ctx_execucao": ctx_exec} if ctx_exec is not None else {}
-        embeddings = chamar_embeddings(textos, provedor_embedding, modelo_embedding, **parametros)
-        if not isinstance(embeddings, list) or len(embeddings) != len(registros_sem_embedding):
-            raise ValueError("Quantidade de embeddings divergente")
-        if dimensoes is None:
-            dimensoes = len(embeddings[0]) if isinstance(embeddings[0], list) else 0
-        linhas = []
-        for registro, embedding in zip(registros_sem_embedding, embeddings, strict=True):
-            validar_vetor(embedding, dimensoes)
-            registro["chunk_id"], registro["texto_sha256"] = identidade(registro)
-            registro["embedding"] = embedding
-            linhas.append(json.dumps(registro, ensure_ascii=False, allow_nan=False) + "\n")
-        gravar_texto(saida, "".join(linhas))
-
-    return saida
+    num_ctx: int = 8192,
+) -> str:
+    return _gerar_texto(prompt, provedor, modelo, num_predict=num_predict, num_ctx=num_ctx,
+                         temperature=temperature, etapa=etapa, think=think, ctx_doc=ctx_doc)
 
 
-def ler_cache_valido(chave: str, nome_arquivo: str, tipo: str,
-                     assinatura: dict) -> dict | None:
-    conteudo = cache_ler(chave, nome_arquivo)
-    if conteudo is None:
-        return None
-    try:
-        dados = json.loads(conteudo)
-    except ValueError:
-        return None
-    if not isinstance(dados, dict):
-        return None
-    if dados.get("status") != "ok" or dados.get("cache_schema") != 2:
-        return None
-    assinatura_salva = dados.get("assinatura_inferencia")
-    if assinatura_salva != assinatura:
-        return None
-    if "resumo" not in dados and isinstance(dados.get("texto"), str):
-        try:
-            dados = json.loads(dados["texto"])
-        except ValueError:
-            dados = {"resumo": dados["texto"]}
-    if not isinstance(dados.get("resumo"), str) or not dados["resumo"].strip():
-        return None
-    if tipo == "leitura" and "palavras_chave" not in dados:
-        dados["palavras_chave"] = []
-    if tipo == "leitura" and not isinstance(dados.get("palavras_chave"), list):
-        return None
-    return dados
-
-
-def levantar_orcamentos_cache(nome_arquivo: str) -> dict:
-    orcamentos = {}
-    for arquivo in (CACHE_DIR / nome_arquivo).glob("*.txt"):
-        try:
-            entrada = json.loads(arquivo.read_text(encoding="utf-8"))
-            assinatura = entrada["assinatura_inferencia"]
-            if assinatura["provedor"] != "openai":
-                continue
-            limite = assinatura["requisicao"]["max_output_tokens"]
-            if type(limite) is int and limite > 0:
-                orcamentos.setdefault((assinatura["modelo"], assinatura["etapa"]), set()).add(limite)
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-    return orcamentos
-
-
-def candidatos_cache(texto: str, prompt: str, assinatura: dict, *, ctx_doc: ContextoDocumento | None = None):
-    provedor = assinatura["provedor"]
-    modelo = assinatura["modelo"]
-    chave = hash_chunk(texto, f"{provedor}:{modelo}", prompt, assinatura)
-    yield chave, assinatura
-    if provedor == "openai":
-        anteriores = ctx_doc.orcamentos_cache_openai if ctx_doc is not None else {}
-        requisicao = assinatura["requisicao"]
-        for limite in sorted(anteriores.get((modelo, assinatura["etapa"]), ()), reverse=True):
-            if limite != requisicao["max_output_tokens"]:
-                anterior = {**assinatura, "requisicao": {**requisicao, "max_output_tokens": limite}}
-                yield hash_chunk(texto, f"{provedor}:{modelo}", prompt, anterior), anterior
-
-
-def salvar_cache_valido(chave: str, dados: dict, nome_arquivo: str,
-                        assinatura: dict) -> None:
-    texto = dados.get("resumo")
-    if not isinstance(texto, str) or not texto.strip():
-        raise FalhaGeracao("Resultado vazio não pode ser guardado no cache")
-    envelope = {"status": "ok", "cache_schema": 2,
-                "assinatura_inferencia": assinatura, **dados}
-    cache_salvar(chave, json.dumps(envelope, ensure_ascii=False), nome_arquivo)
+def chamar_modelo_ficha(
+    prompt: str,
+    provedor: str,
+    modelo: str,
+    num_predict: int = ORCAMENTO_FICHA,
+    num_ctx: int = 16384,
+    temperature: float = 0.5,
+    etapa: str = "consolidacao",
+    think: bool | None = None,
+    *,
+    ctx_doc: ContextoDocumento | None = None,
+) -> str:
+    return _gerar_texto(prompt, provedor, modelo, num_predict=num_predict, num_ctx=num_ctx,
+                         temperature=temperature, etapa=etapa, think=think, ctx_doc=ctx_doc)
 
 
 def validar_entrada_unidades(unidades: list[tuple[str, str]]) -> None:
@@ -1588,64 +675,6 @@ def validar_entrada_unidades(unidades: list[tuple[str, str]]) -> None:
 def etapa_atual_tem_aviso(*, ctx_doc: ContextoDocumento | None = None) -> bool:
     evento = ctx_doc.ultima_etapa if ctx_doc is not None else {}
     return bool(evento.get("aviso"))
-
-
-def preservar_resposta_diagnostica(
-    chave: str,
-    resposta: str,
-    nome_arquivo: str,
-    *,
-    tipo: str = "truncado",
-    etapa: str = "",
-    causa: str = "",
-    api: dict | None = None,
-    assinatura: dict | None = None,
-    geracao: dict | None = None,
-    ctx_doc: ContextoDocumento | None = None,
-) -> Path:
-    metadados = {
-        "arquivo": nome_arquivo,
-        "cache_key": chave,
-        "tipo": tipo,
-        "etapa": etapa or None,
-        "causa": causa or None,
-        "data": datetime.now().isoformat(timespec="seconds"),
-        "cache_valido": False,
-        "resposta_sha256": hashlib.sha256(resposta.encode("utf-8")).hexdigest(),
-    }
-    if assinatura is not None:
-        metadados["assinatura_inferencia"] = assinatura
-        evento = geracao if geracao is not None else (ctx_doc.ultima_etapa if ctx_doc is not None else {})
-        if evento.get("etapa") == etapa:
-            metadados["geracao"] = {
-                campo: evento[campo] for campo in (
-                    "motivo_fim", "tokens_entrada", "tokens_saida", "caracteres_resposta", "tentativa", "aviso",
-                ) if campo in evento
-            }
-    if api is not None:
-        metadados["api"] = api
-    subpasta = CACHE_DIR / nome_arquivo / ".diagnosticos"
-    subpasta.mkdir(parents=True, exist_ok=True)
-    destino = subpasta / f"{chave}.{tipo}.txt"
-    # O nome histórico é reservado exclusivamente. As demais tentativas
-    # recebem um sufixo próprio, sem compartilhar o texto nem o JSON.
-    reserva = destino.with_suffix(".reserva")
-    try:
-        reserva.touch(exist_ok=False)
-    except FileExistsError:
-        reserva = None
-    try:
-        if reserva is None or destino.exists() or destino.with_suffix(".json").exists():
-            destino = subpasta / f"{chave}.{uuid4().hex}.{tipo}.txt"
-        metadados["resposta"] = destino.name
-        bruto_meta = json.dumps(metadados, ensure_ascii=False, indent=2)
-        gravar_texto(destino, resposta)
-        # O JSON é publicado só depois do texto correspondente.
-        gravar_texto(destino.with_suffix(".json"), bruto_meta)
-    finally:
-        if reserva is not None:
-            reserva.unlink()
-    return destino
 
 
 def registrar_etapa_validada(etapa: str, *, ctx_doc: ContextoDocumento | None = None) -> None:
@@ -1670,37 +699,6 @@ def anunciar_etapa(etapa: str, detalhe: str = "") -> None:
     print(f"    · Etapa: {etapa}{sufixo}")
 
 
-def descrever_falha_geracao(erro: Exception) -> str:
-    mensagem = str(erro)
-    minuscula = mensagem.casefold()
-    if mensagem.startswith("Resposta OpenAI incompleta"):
-        return mensagem
-    if "resposta vazia do modelo" in minuscula:
-        return ("resposta vazia; houve raciocínio interno, mas nenhum texto visível"
-                if "raciocínio interno" in minuscula else "resposta vazia")
-    if "truncad" in minuscula or "max_output_tokens" in minuscula or "limite de geração" in minuscula:
-        return "limite de geração atingido ou resposta truncada"
-    if "seção obrigatória vazia:" in minuscula:
-        return "seção sem conteúdo: " + mensagem.split(":", 1)[1].strip()
-    if "seção obrigatória ausente:" in minuscula:
-        return "seção obrigatória ausente: " + mensagem.split(":", 1)[1].strip()
-    if "seção de palavras-chave vazia:" in minuscula:
-        return "seção sem conteúdo: " + mensagem.split(":", 1)[1].strip()
-    if "palavras-chave devem ser separadas" in minuscula:
-        return "requisito estrutural não cumprido: palavras-chave vazias ou malformadas"
-    if "excede o limite" in minuscula:
-        return "requisito estrutural não cumprido: " + mensagem
-    if "partes-cobertas divergente:" in minuscula:
-        return "marcadores de partes ausentes ou divergentes"
-    if "sem marcador [parte" in minuscula:
-        return "marcador de parte obrigatório ausente: " + mensagem.rsplit(" ", 1)[-1]
-    if "marcadores sem conteúdo textual associado:" in minuscula:
-        return "marcadores de partes sem conteúdo associado: " + mensagem.split(":", 1)[1].strip()
-    if "ficha final inválida" in minuscula or "ficha final não passou" in minuscula:
-        return "uma ou mais seções obrigatórias da ficha estão ausentes ou sem conteúdo"
-    return mensagem
-
-
 def registrar_progresso_leitura(
     parte: int, total: int, cache: bool = False, *, ctx_doc: ContextoDocumento | None = None
 ) -> None:
@@ -1710,25 +708,6 @@ def registrar_progresso_leitura(
     lidas = ctx_doc.leituras_concluidas
     origem = "cache válido" if cache else "gerada e validada"
     print(f"    ✓ leitura {parte}/{total}: {origem} ({len(lidas)}/{total} concluídas)")
-
-
-def imprimir_resultado_documento(resultado: dict) -> None:
-    arquivo = resultado.get("arquivo", "documento")
-    estado = resultado.get("estado_integridade")
-    status = resultado.get("status", "")
-    etapas = resultado.get("etapas_concluidas", [])
-    pendentes = resultado.get("etapas_pendentes", [])
-    indexada = "sim" if resultado.get("indexada") else "não"
-    print(f"\n  Integridade: {estado or ('pulado' if status_pulado(status) else 'incompleto')}")
-    print(f"  Etapas concluídas: {', '.join(etapas) if etapas else 'nenhuma'}")
-    print(f"  Etapas pendentes: {', '.join(pendentes) if pendentes else 'nenhuma'}")
-    if resultado.get("causa"):
-        print(f"  Motivo: {resultado['causa']}")
-    print(f"  Ficha indexada: {indexada}")
-    if estado in {"incompleto", "requer_revisao"}:
-        print("  Retomada: repita o mesmo comando; etapas válidas do cache serão reaproveitadas.")
-    elif status_pulado(status):
-        print(f"  Motivo: {resultado.get('causa', status)}")
 
 
 def avisar_ajustes_leitura(parte: int, ajustes: dict) -> None:
@@ -1749,6 +728,9 @@ def resumir_chunk(
     nome_arquivo: str = "", provedor_leitura: str = "ollama",
     somente_cache: bool = False,
     orcamento_openai: int = ORCAMENTO_LEITURA,
+    contexto_ollama: int = 8192,
+    orcamento_ollama: int = ORCAMENTO_LEITURA,
+    experimental: bool = False,
     think: bool | None = None,
     *,
     ctx_doc: ContextoDocumento | None = None,
@@ -1758,10 +740,10 @@ def resumir_chunk(
     anunciar_etapa("leitura", f"parte {parte_atual}/{total_partes}")
     prompt = PROMPT_LEITURA_BRUTA.format(titulo=titulo, parte_atual=parte_atual,
                                          total_partes=total_partes, chunk=chunk)
-    limite = orcamento_openai if provedor_leitura == "openai" else ORCAMENTO_LEITURA
+    limite = orcamento_openai if provedor_leitura == "openai" else orcamento_ollama
     parametros = {"num_predict": limite, "temperature": 0.2}
     if provedor_leitura != "openai":
-        parametros["num_ctx"] = 8192
+        parametros["num_ctx"] = contexto_ollama
     configuracao = assinatura_chamada(provedor_leitura, modelo, "leitura", think=think, **parametros)
     chave = hash_chunk(chunk, f"{provedor_leitura}:{modelo}", prompt, configuracao)
     for chave_cache, assinatura_cache in candidatos_cache(chunk, prompt, configuracao, ctx_doc=ctx_doc):
@@ -1783,7 +765,11 @@ def resumir_chunk(
     if somente_cache:
         raise FalhaGeracao(f"Retomada interrompida: leitura {parte_atual}/{total_partes} sem cache válido")
     try:
-        resposta = chamar_modelo_leitura(prompt, provedor_leitura, modelo, num_predict=limite, etapa="leitura", think=think, ctx_doc=ctx_doc)
+        if provedor_leitura == "ollama":
+            from capacidade_leitura_roer import verificar_leitura
+            verificar_leitura(chunk, prompt, provedor_leitura, modelo, contexto_ollama, limite,
+                             experimental=experimental)
+        resposta = chamar_modelo_leitura(prompt, provedor_leitura, modelo, num_predict=limite, num_ctx=contexto_ollama, etapa="leitura", think=think, ctx_doc=ctx_doc)
     except FalhaGeracao as erro:
         msg = f"leitura parte {parte_atual}/{total_partes}: {descrever_falha_geracao(erro)}"
         _definir_erro_doc(ctx_doc, msg)
@@ -1836,49 +822,45 @@ def consolidar_unidades(
     retomar_na_rodada: int = 1,
     somente_cache_sinteses: bool = False,
     think: bool | None = None,
+    limite_contexto: int | None = None,
     *,
     ctx_doc: ContextoDocumento | None = None,
 ) -> str:
-    """Consolida poucas unidades adjacentes numa síntese intermediária."""
+    """Condensa cinco dimensões de unidades adjacentes, sem nova análise."""
     ctx_doc = ctx_doc or ContextoDocumento(arquivo=nome_arquivo or None, execucao=ContextoExecucao())
-    anunciar_etapa("síntese intermediária", f"rodada {rodada}, grupo {grupo_num}")
+    anunciar_etapa("condensação intermediária", f"rodada {rodada}, grupo {grupo_num}")
     validar_entrada_unidades(unidades)
-    escopo = f"{unidades[0][0]} a {unidades[-1][0]}"
-    texto = "\n\n---\n\n".join(
-        [f"{rotulo}\n{conteudo}" for rotulo, conteudo in unidades]
-    )
-    prompt = PROMPT_INTERMEDIARIO.format(
-        titulo=titulo,
-        escopo=escopo,
-        leituras=texto,
-    )
+    texto, prompt = condensacao_markdown(titulo, unidades)
+    from fluxo_estruturado_roer import escolher_consolidacao
     rodada_historica = provedor == "openai" and rodada < retomar_na_rodada
     limite = ORCAMENTO_SINTESE
     if provedor == "openai" and not rodada_historica:
         limite = orcamentos_openai[min(rodada, len(orcamentos_openai)) - 1]
-    configuracao = assinatura_chamada(provedor, modelo, "sintese_intermediaria",
+    configuracao = assinatura_chamada(provedor, modelo, f"condensacao_r{rodada}_g{grupo_num}",
                                       num_predict=limite, temperature=0.2,
                                       num_ctx=16384 if provedor != "openai" else None, think=think)
     chave = hash_chunk(f"rodada-{rodada}-grupo-{grupo_num}\n{texto}",
                        f"{provedor}:{modelo}", prompt, configuracao)
     for chave_cache, assinatura_cache in candidatos_cache(f"rodada-{rodada}-grupo-{grupo_num}\n{texto}", prompt, configuracao, ctx_doc=ctx_doc):
-        cached = ler_cache_valido(chave_cache, nome_arquivo, "sintese", assinatura_cache)
+        cached = ler_cache_valido(chave_cache, nome_arquivo, "condensacao", assinatura_cache)
         if not cached:
             continue
         try:
-            validar_sintese_intermediaria(cached["resumo"], unidades)
-            verificar_cobertura_sintese(unidades, cached["resumo"])
-            registrar_cache("sintese_intermediaria", f"{provedor}:{modelo}", len(cached["resumo"]), assinatura_cache, ctx_doc=ctx_doc)
-            print(f"    ✓ síntese rodada {rodada} grupo {grupo_num}: contrato validado no cache")
+            validar_condensacao_markdown(cached["resumo"], unidades)
+            registrar_cache("condensacao_intermediaria", f"{provedor}:{modelo}", len(cached["resumo"]), assinatura_cache, ctx_doc=ctx_doc)
+            print(f"    ✓ condensação rodada {rodada} grupo {grupo_num}: cache validado")
             return cached["resumo"]
         except FalhaGeracao as erro:
             preservar_resposta_diagnostica(
                 chave_cache, cached["resumo"], nome_arquivo, tipo="rejeitada",
-                etapa="sintese_intermediaria_cache", causa=str(erro), ctx_doc=ctx_doc,
+                etapa="condensacao_intermediaria_cache", causa=str(erro), ctx_doc=ctx_doc,
             )
 
     if rodada_historica or somente_cache_sinteses:
-        raise FalhaGeracao(f"Retomada interrompida: síntese rodada {rodada}, grupo {grupo_num} sem cache válido de {limite} tokens")
+        raise FalhaGeracao(f"Retomada interrompida: condensação rodada {rodada}, grupo {grupo_num} sem cache válido de {limite} tokens")
+    if escolher_consolidacao("auto", provedor, modelo, prompt, limite,
+                            limite_contexto=limite_contexto, esquema={}) != "direta":
+        raise FalhaGeracao("Condensação excede o contexto confirmado")
     try:
         resposta = chamar_modelo_ficha(
         prompt,
@@ -1887,37 +869,36 @@ def consolidar_unidades(
         num_predict=limite,
         num_ctx=16384,
         temperature=0.2,
-        etapa="sintese_intermediaria",
+        etapa=f"condensacao_r{rodada}_g{grupo_num}",
         think=think,
         ctx_doc=ctx_doc,
         )
     except FalhaGeracao as erro:
-        msg = f"síntese rodada {rodada} grupo {grupo_num}: {descrever_falha_geracao(erro)}"
+        msg = f"condensação rodada {rodada} grupo {grupo_num}: {descrever_falha_geracao(erro)}"
         _definir_erro_doc(ctx_doc, msg)
-        print(f"    ✗ síntese intermediária: {msg}")
+        print(f"    ✗ condensação intermediária: {msg}")
         raise
     if etapa_atual_tem_aviso(ctx_doc=ctx_doc):
         preservar_resposta_diagnostica(chave, resposta, nome_arquivo, ctx_doc=ctx_doc)
-        erro = FalhaGeracao("Síntese intermediária truncada; resultado não armazenado como válido")
-        msg = f"síntese rodada {rodada} grupo {grupo_num}: {descrever_falha_geracao(erro)}"
+        erro = FalhaGeracao("Condensação intermediária truncada; resultado não armazenado como válido")
+        msg = f"condensação rodada {rodada} grupo {grupo_num}: {descrever_falha_geracao(erro)}"
         _definir_erro_doc(ctx_doc, msg)
-        print(f"    ✗ síntese intermediária: {msg}")
+        print(f"    ✗ condensação intermediária: {msg}")
         raise erro
     try:
-        validar_sintese_intermediaria(resposta, unidades)
-        verificar_cobertura_sintese(unidades, resposta)
+        validar_condensacao_markdown(resposta, unidades)
     except FalhaGeracao as erro:
         preservar_resposta_diagnostica(
-            chave, resposta, nome_arquivo, tipo="rejeitada", etapa="sintese_intermediaria",
+            chave, resposta, nome_arquivo, tipo="rejeitada", etapa="condensacao_intermediaria",
             causa=str(erro), ctx_doc=ctx_doc,
         )
-        msg = f"síntese rodada {rodada} grupo {grupo_num}: {descrever_falha_geracao(erro)}"
+        msg = f"condensação rodada {rodada} grupo {grupo_num}: {descrever_falha_geracao(erro)}"
         _definir_erro_doc(ctx_doc, msg)
-        print(f"    ✗ síntese intermediária: {msg}")
+        print(f"    ✗ condensação intermediária: {msg}")
         raise
     salvar_cache_valido(chave, {"resumo": resposta}, nome_arquivo, configuracao)
-    registrar_etapa_validada("sintese_intermediaria", ctx_doc=ctx_doc)
-    print(f"    ✓ síntese rodada {rodada} grupo {grupo_num}: contrato mínimo cumprido")
+    registrar_etapa_validada("condensacao_intermediaria", ctx_doc=ctx_doc)
+    print(f"    ✓ condensação rodada {rodada} grupo {grupo_num}: contrato cumprido")
     return resposta
 
 
@@ -1972,6 +953,8 @@ def reduzir_leituras_em_rodadas(
     retomar_na_rodada: int = 1,
     somente_cache_sinteses: bool = False,
     think: bool | None = None,
+    limite_contexto: int | None = None,
+    orcamento_ficha_openai: int = ORCAMENTO_FICHA,
     *,
     ctx_doc: ContextoDocumento | None = None,
 ) -> str:
@@ -1979,13 +962,44 @@ def reduzir_leituras_em_rodadas(
     unidades = [(f"[Parte {i + 1}]", leitura) for i, leitura in enumerate(leituras)]
     validar_entrada_unidades(unidades)
     rodada = 1
+    from fluxo_estruturado_roer import escolher_consolidacao
+    from tokens_locais_roer import contar
+    limite_ficha = orcamento_ficha_openai if provedor == "openai" else ORCAMENTO_FICHA
+    def ficha_cabe(itens):
+        pedido = PROMPT_CONSOLIDAR.format(titulo=titulo,
+                   leitura_bruta=compactar_unidades_restantes(itens))
+        return escolher_consolidacao("auto", provedor, modelo, pedido, limite_ficha,
+                                     limite_contexto=limite_contexto, esquema={}) == "direta"
 
-    while len(unidades) > MAX_UNIDADES_FINAIS and rodada <= MAX_RODADAS_SINTESE:
+    while not ficha_cabe(unidades) and rodada <= MAX_RODADAS_SINTESE:
+        plano = []
+        i = 0
+        while i < len(unidades):
+            limite_saida = (orcamentos_openai[min(rodada, len(orcamentos_openai)) - 1]
+                            if provedor == "openai" else ORCAMENTO_SINTESE)
+            melhor = i + 1
+            for fim in range(i + 2, len(unidades) + 1):
+                candidato = unidades[i:fim]
+                _, pedido = condensacao_markdown(titulo, candidato)
+                cabecalho = ("PARTES-COBERTAS:\nMOVIMENTO:\nCONCEITOS-ESTRUTURANTES:\n"
+                             "ZONAS-DENSAS:\nREFERÊNCIAS:\nPALAVRAS-CHAVE:\n")
+                saida_estimada, _ = contar(cabecalho + "\n".join(c for _, c in candidato),
+                                           provedor, modelo)
+                if (escolher_consolidacao("auto", provedor, modelo, pedido, limite_saida,
+                        limite_contexto=limite_contexto, esquema={}) != "direta"
+                        or saida_estimada > limite_saida):
+                    break
+                melhor = fim
+            plano.append(unidades[i:melhor])
+            i = melhor
+        if len(plano) >= len(unidades):
+            raise FalhaGeracao(f"Condensação R{rodada}: nenhuma redução viável com o orçamento de saída")
         novas_unidades = []
-        total_grupos = -(-len(unidades) // GRUPO_MAX_PARTES)
-        for i in range(0, len(unidades), GRUPO_MAX_PARTES):
-            grupo = unidades[i:i + GRUPO_MAX_PARTES]
-            grupo_num = i // GRUPO_MAX_PARTES + 1
+        for grupo in plano:
+            if len(grupo) == 1:
+                novas_unidades.extend(grupo)
+                continue
+            grupo_num = len(novas_unidades) + 1
             partes_cobertas = partes_em_unidades(grupo)
             resumo_grupo = consolidar_unidades(
                 titulo=titulo,
@@ -1999,22 +1013,25 @@ def reduzir_leituras_em_rodadas(
                 retomar_na_rodada=retomar_na_rodada,
                 somente_cache_sinteses=somente_cache_sinteses,
                 think=think,
+                limite_contexto=limite_contexto,
                 ctx_doc=ctx_doc,
             )
-            if "PARTES-COBERTAS:" not in resumo_grupo:
-                resumo_grupo = (
-                    f"PARTES-COBERTAS:\n{formatar_partes_cobertas(partes_cobertas)}\n\n"
-                    + resumo_grupo
-                )
-            verificar_cobertura_sintese(grupo, resumo_grupo)
+            validar_condensacao_markdown(resumo_grupo, grupo)
             rotulo = (
-                f"[Síntese R{rodada}G{grupo_num} - "
+                f"[Condensação R{rodada}G{grupo_num} - "
                 f"{formatar_partes_cobertas(partes_cobertas)}]"
             )
             novas_unidades.append((rotulo, resumo_grupo))
-            print(f"    -> Rodada {rodada}: grupo {grupo_num}/{total_grupos} consolidado")
+            print(f"    -> Rodada {rodada}: grupo {grupo_num}/{len(plano)} consolidado")
+        if (len(novas_unidades) >= len(unidades) or
+                len(compactar_unidades_restantes(novas_unidades).encode("utf-8")) >=
+                len(compactar_unidades_restantes(unidades).encode("utf-8"))):
+            raise FalhaGeracao(f"Condensação R{rodada}: volume não reduzido")
         unidades = novas_unidades
         rodada += 1
+
+    if not ficha_cabe(unidades):
+        raise FalhaGeracao("Limite de rodadas de condensação atingido")
 
     return compactar_unidades_restantes(unidades)
 
@@ -2057,18 +1074,52 @@ def diagnosticar_ficha_invalida(ficha: str, palavras_chave: list[str] | str | No
     return ""
 
 
+ROTULO_PALAVRAS_CHAVE_FINAIS = "PALAVRAS-CHAVE-FINAIS:"
+_ROTULO_FINAL = re.compile(r"PALAVRAS-CHAVE-FINAIS\s*:", re.IGNORECASE)
+_ROTULO_FINAL_ALTERNATIVO = re.compile(
+    r"^[ \t]*(termos relevantes separados por vírgula[ \t]*:)", re.IGNORECASE | re.MULTILINE,
+)
+
+
+def normalizar_rotulo_palavras_chave_finais(resposta: str) -> tuple[str, dict | None]:
+    """Corrige apenas um rótulo conhecido, isolado na última linha com conteúdo."""
+    rotulos = list(_ROTULO_FINAL_ALTERNATIVO.finditer(resposta))
+    if len(rotulos) != 1 or _ROTULO_FINAL.search(resposta):
+        return resposta, None
+    rotulo = rotulos[0]
+    lista = resposta[rotulo.end():].strip()
+    fim_narrativo = resposta.rfind(FICHA_TITULOS_OBRIGATORIOS[-1], 0, rotulo.start())
+    if not lista or "\n" in lista or "\r" in lista or fim_narrativo < 0:
+        return resposta, None
+    inicio, fim = rotulo.span(1)
+    return (resposta[:inicio] + ROTULO_PALAVRAS_CHAVE_FINAIS + resposta[fim:],
+            {"rotulo_original": rotulo[1], "rotulo_normalizado": ROTULO_PALAVRAS_CHAVE_FINAIS})
+
+
 def separar_ficha_e_palavras_chave(resposta: str) -> tuple[str, str | None]:
-    partes = re.split(r"PALAVRAS-CHAVE-FINAIS\s*:", resposta, maxsplit=1, flags=re.IGNORECASE)
-    ficha = partes[0].replace("FICHA:", "").strip()
-    palavras_chave = partes[1].strip() if len(partes) > 1 else None
-    return limpar_ficha(ficha), palavras_chave
+    rotulos = list(_ROTULO_FINAL.finditer(resposta))
+    ficha, palavras_chave = resposta, None
+    if len(rotulos) == 1 and not _ROTULO_FINAL_ALTERNATIVO.search(resposta):
+        rotulo = rotulos[0]
+        ficha = resposta[:rotulo.start()]
+        palavras_chave = resposta[rotulo.end():].strip()
+    return limpar_ficha(ficha.replace("FICHA:", "").strip()), palavras_chave
+
+
+def dados_cache_ficha(resposta: str, original: str, ajuste: dict | None) -> dict:
+    dados = {"resumo": resposta, "resposta_sha256": hashlib.sha256(resposta.encode("utf-8")).hexdigest()}
+    if ajuste:
+        dados.update(resposta_original=original,
+                     resposta_original_sha256=hashlib.sha256(original.encode("utf-8")).hexdigest(),
+                     ajuste_rotulo_palavras_chave=ajuste)
+    return dados
+
 
 def consolidar_resumos(
     titulo: str,
     leituras: list[str],
     modelo: str,
     nome_arquivo: str = "",
-    modelo_embedding: str = "",
     provedor_ficha: str = "ollama",
     orcamentos_openai: tuple[int, ...] = (ORCAMENTO_SINTESE,),
     retomar_na_rodada: int = 1,
@@ -2077,6 +1128,7 @@ def consolidar_resumos(
     think_sintese: bool | None = None,
     think_ficha: bool | None = None,
     temperatura_ficha_ollama: float = 0.5,
+    limite_contexto: int | None = None,
     *,
     ctx_doc: ContextoDocumento | None = None,
 ) -> tuple[str, list[str]]:
@@ -2084,7 +1136,15 @@ def consolidar_resumos(
     ctx_doc = ctx_doc or ContextoDocumento(arquivo=nome_arquivo or None, execucao=ContextoExecucao())
     anunciar_etapa("consolidação da ficha", "validando seções obrigatórias")
     validar_entrada_unidades([(f"[Parte {i + 1}]", leitura) for i, leitura in enumerate(leituras)])
-    if len(leituras) > MAX_UNIDADES_FINAIS:
+    texto_integral = "\n\n---\n\n".join(
+        f"[Parte {i + 1}]\n{leitura}" for i, leitura in enumerate(leituras))
+    from fluxo_estruturado_roer import escolher_consolidacao
+    limite_ficha = orcamento_ficha_openai if provedor_ficha == "openai" else ORCAMENTO_FICHA
+    pedido_integral = PROMPT_CONSOLIDAR.format(titulo=titulo, leitura_bruta=texto_integral)
+    direta = escolher_consolidacao("auto", provedor_ficha, modelo, pedido_integral,
+                                  limite_ficha, limite_contexto=limite_contexto,
+                                  esquema={}) == "direta"
+    if not direta:
         texto_leitura_bruta = reduzir_leituras_em_rodadas(
             titulo=titulo,
             leituras=leituras,
@@ -2095,20 +1155,13 @@ def consolidar_resumos(
             retomar_na_rodada=retomar_na_rodada,
             somente_cache_sinteses=somente_cache_sinteses,
             think=think_sintese,
+            limite_contexto=limite_contexto,
+            orcamento_ficha_openai=orcamento_ficha_openai,
             ctx_doc=ctx_doc,
         )
     else:
-        texto_leitura_bruta = "\n\n---\n\n".join(
-            [f"[Parte {i + 1}]\n{r}" for i, r in enumerate(leituras)]
-        )
+        texto_leitura_bruta = texto_integral
 
-    # Pipeline mínimo: para textos pré-curados, a ficha final nasce diretamente
-    # das leituras-brutas. As camadas de redução intermediária, estrutura,
-    # ressonância e vizinhança semântica ficam preservadas no arquivo,
-    # mas não são chamadas aqui.
-    estrutura_texto = ""
-    ressonancias = ""
-    vizinhancas_semanticas = ""
     prompt = PROMPT_CONSOLIDAR.format(
         titulo=titulo,
         leitura_bruta=texto_leitura_bruta,
@@ -2117,15 +1170,7 @@ def consolidar_resumos(
     temperatura = temperatura_ficha_ollama if provedor_ficha == "ollama" else 0.5
     tentativas = [("ficha_final", prompt)]
     if provedor_ficha != "openai":
-        titulos_obrigatorios = ", ".join(FICHA_TITULOS_OBRIGATORIOS)
-        prompt_retry = (
-            "A resposta anterior não seguiu o molde. Refaça do zero.\n"
-            f"Comece obrigatoriamente com {FICHA_TITULOS_OBRIGATORIOS[0]} e use todos os títulos pedidos: {titulos_obrigatorios}.\n"
-            "Não escreva Resumo, Análise, Conclusão, Parte 1, Parte 2 ou títulos com ###.\n\n"
-            "Para este texto longo, cite explicitamente partes do início, do meio e do fim.\n"
-            "Não concentre a ficha em apenas uma ou duas partes.\n\n"
-            + prompt
-        )
+        prompt_retry = repetir_ficha_markdown(prompt, FICHA_TITULOS_OBRIGATORIOS)
         tentativas.append(("ficha_final_retentativa", prompt_retry))
 
     chaves = {}
@@ -2143,328 +1188,112 @@ def consolidar_resumos(
             texto = entrada["resumo"]
             if entrada.get("resposta_sha256") != hashlib.sha256(texto.encode("utf-8")).hexdigest():
                 continue
+            if ajuste := entrada.get("ajuste_rotulo_palavras_chave"):
+                original = entrada.get("resposta_original")
+                if (not isinstance(original, str) or
+                        hashlib.sha256(original.encode("utf-8")).hexdigest() != entrada.get("resposta_original_sha256")):
+                    continue
+                if normalizar_rotulo_palavras_chave_finais(original) != (texto, ajuste):
+                    continue
             ficha, palavras_chave = separar_ficha_e_palavras_chave(texto)
             if ficha_valida(ficha, total_partes=len(leituras), palavras_chave=palavras_chave):
                 registrar_cache("ficha_final", f"{provedor_ficha}:{modelo}", len(texto), assinatura_cache, ctx_doc=ctx_doc)
                 return ficha, [termo.strip() for termo in (palavras_chave or "").split(",") if termo.strip()]
 
-    resposta = chamar_modelo_ficha(
-        prompt,
-        provedor_ficha,
-        modelo,
-        num_predict=limite,
-        num_ctx=16384,
-        temperature=temperatura,
-        etapa="ficha_final",
-        think=think_ficha,
-        ctx_doc=ctx_doc,
-    )
-    ficha, palavras_chave = separar_ficha_e_palavras_chave(resposta)
-    chave_diagnostico = hashlib.sha256(
-        f"{provedor_ficha}\0{modelo}\0{prompt}".encode("utf-8")
-    ).hexdigest()
-    etapa_resposta = "ficha_final"
-
-    if not ficha_valida(ficha, total_partes=len(leituras), palavras_chave=palavras_chave) and provedor_ficha == "openai":
+    for etapa, pedido in tentativas:
+        try:
+            original = chamar_modelo_ficha(
+                pedido, provedor_ficha, modelo, num_predict=limite, num_ctx=16384,
+                temperature=temperatura, etapa=etapa, think=think_ficha, ctx_doc=ctx_doc,
+            )
+        except FalhaGeracao as erro:
+            if etapa == "ficha_final_retentativa":
+                msg = f"nova tentativa da ficha final: {descrever_falha_geracao(erro)}"
+                _definir_erro_doc(ctx_doc, msg)
+                print(f"    ✗ {msg}")
+            raise
+        resposta, ajuste = normalizar_rotulo_palavras_chave_finais(original)
+        ficha, palavras_chave = separar_ficha_e_palavras_chave(resposta)
         causa = diagnosticar_ficha_invalida(ficha, palavras_chave, len(leituras))
+        chave, assinatura = chaves[etapa]
+        if not causa:
+            if not etapa_atual_tem_aviso(ctx_doc=ctx_doc):
+                salvar_cache_valido(chave, dados_cache_ficha(resposta, original, ajuste),
+                                    nome_arquivo, assinatura)
+            elif provedor_ficha == "ollama":
+                preservar_resposta_diagnostica(
+                    chave, original, nome_arquivo, etapa=etapa,
+                    causa=ctx_doc.ultima_etapa["aviso"], assinatura=assinatura, ctx_doc=ctx_doc,
+                )
+            if ajuste:
+                evento = ctx_doc.ultima_etapa
+                if evento.get("etapa") == etapa:
+                    if ctx_doc.execucao is not None:
+                        with ctx_doc.execucao.metricas_lock:
+                            evento["ajuste_rotulo_palavras_chave"] = ajuste
+                    else:
+                        evento["ajuste_rotulo_palavras_chave"] = ajuste
+                print(f"    · Ficha final: rótulo {ajuste['rotulo_original']!r} normalizado para "
+                      f"{ajuste['rotulo_normalizado']}")
+            registrar_etapa_validada(etapa, ctx_doc=ctx_doc)
+            print("    ✓ ficha final: contrato mínimo cumprido")
+            return ficha, [termo.strip() for termo in (palavras_chave or "").split(",") if termo.strip()]
         preservar_resposta_diagnostica(
-            chave_diagnostico, resposta, nome_arquivo, tipo="rejeitada",
-            etapa=etapa_resposta, causa=causa, ctx_doc=ctx_doc,
+            chave, original, nome_arquivo, tipo="rejeitada", etapa=etapa, causa=causa,
+            assinatura=assinatura, ctx_doc=ctx_doc,
         )
+        if etapa == "ficha_final" and len(tentativas) > 1:
+            print(f"    ! ficha final: contrato mínimo não cumprido ({causa}); nova tentativa local")
+            continue
         _definir_erro_doc(ctx_doc, f"ficha final: {causa}")
         print(f"    ✗ ficha final: contrato mínimo não cumprido ({causa})")
-        raise FalhaGeracao("Ficha final inválida; nova chamada paga não iniciada automaticamente",
-                           {"etapa": "ficha_final", "estado_integridade": "incompleto"})
-    if not ficha_valida(ficha, total_partes=len(leituras), palavras_chave=palavras_chave):
-        print("    ! ficha final: contrato mínimo não cumprido; nova tentativa local")
-        try:
-            resposta = chamar_modelo_ficha(
-                prompt_retry,
-                provedor_ficha,
-                modelo,
-                num_predict=ORCAMENTO_FICHA,
-                num_ctx=16384,
-                temperature=temperatura,
-                etapa="ficha_final_retentativa",
-                think=think_ficha,
-                ctx_doc=ctx_doc,
-            )
-            etapa_resposta = "ficha_final_retentativa"
-        except FalhaGeracao as erro:
-            msg = f"nova tentativa da ficha final: {descrever_falha_geracao(erro)}"
-            _definir_erro_doc(ctx_doc, msg)
-            print(f"    ✗ {msg}")
-            raise
-        ficha, palavras_chave = separar_ficha_e_palavras_chave(resposta)
-
-    if not ficha_valida(ficha, total_partes=len(leituras), palavras_chave=palavras_chave):
-        causa = diagnosticar_ficha_invalida(ficha, palavras_chave, len(leituras))
-        preservar_resposta_diagnostica(
-            chave_diagnostico, resposta, nome_arquivo, tipo="rejeitada",
-            etapa=etapa_resposta, causa=causa, ctx_doc=ctx_doc,
-        )
-        erro = FalhaGeracao("Ficha final não passou na validação estrutural")
-        _definir_erro_doc(ctx_doc, "ficha final: " + causa)
-        print(f"    ✗ ficha final: {ctx_doc.erro_integridade}")
-        raise erro
-    if not etapa_atual_tem_aviso(ctx_doc=ctx_doc):
-        chave, assinatura = chaves[etapa_resposta]
-        salvar_cache_valido(chave, {
-            "resumo": resposta,
-            "resposta_sha256": hashlib.sha256(resposta.encode("utf-8")).hexdigest(),
-        }, nome_arquivo, assinatura)
-    registrar_etapa_validada(etapa_resposta, ctx_doc=ctx_doc)
-    print("    ✓ ficha final: contrato mínimo cumprido")
-    return ficha, [termo.strip() for termo in (palavras_chave or "").split(",") if termo.strip()]
-
-def limpar_palavra_chave(palavra: str, *, preservar_pontuacao: bool = False) -> str:
-    """Remove marcas de parte e pontuação solta de palavras-chave."""
-    palavra = re.sub(r"\[Parte\s+\d+\]", "", palavra, flags=re.IGNORECASE)
-    palavra = palavra.strip().strip("-*`'\". <>")
-    lixo_prompt = [
-        "até 8 termos",
-        "até 12 termos",
-        "termos específicos separados",
-        "sem numeração",
-        "exemplo de formato",
-        "termos relevantes separados por vírgula",
-    ]
-    if any(lixo in palavra.lower() for lixo in lixo_prompt):
-        return ""
-    palavra = re.sub(r"\s+", " ", palavra)
-    palavra = re.split(
-        r"\n|Resumo de cada parte|Evidências|Inferências|Palavras-chave",
-        palavra,
-        maxsplit=1,
-        flags=re.IGNORECASE,
-    )[0].strip()
-    lixo_modelo = (
-        "note", "nota:", "marquei", "não foi possível", "nao foi possivel",
-        "parece ambígu", "parece ambigu", "quando parecer", "observação", "observacao",
-    )
-    if any(fragmento in palavra.lower() for fragmento in lixo_modelo):
-        return ""
-    if len(palavra) > 60 or len(palavra.split()) > 6:
-        return ""
-    if not preservar_pontuacao and re.search(r"[.!?;:]", palavra):
-        return ""
-    return palavra
+        if provedor_ficha == "openai":
+            raise FalhaGeracao("Ficha final inválida; nova chamada paga não iniciada automaticamente",
+                               {"etapa": "ficha_final", "estado_integridade": "incompleto"})
+        raise FalhaGeracao("Ficha final não passou na validação estrutural")
 
 
-def limpar_ficha(ficha: str) -> str:
-    """Remove sobras comuns de saída conversacional do modelo."""
-    ficha = re.sub(r"\(Parte\s+(\d+)\)", r"[Parte \1]", ficha)
-    cortes = [
-        r"\n\s*PALAVRAS-CHAVE-FINAIS\s*:",
-        r"\n\s*\*\*PALAVRAS-CHAVE-FINAIS\*\*\s*:",
-        r"\n\s*\*\*Resumo de cada parte:\*\*",
-        r"\n\s*Resumo de cada parte:",
-        r"\n\s*###\s*\[Parte\s+\d+\]",
-        r"\n\s*###\s*Conclusão",
-        r"\n\s*###\s*Dúvidas Abertas",
-        r"\n\s*\*\*Palavras-chave:\*\*",
-        r"\n\s*\*\*Evidências e Inferências para a Pesquisa\*\*",
-    ]
-    for padrao in cortes:
-        match = re.search(padrao, ficha, flags=re.IGNORECASE)
-        if match:
-            ficha = ficha[: match.start()]
-            break
+def validar_leitura_bruta(
+    texto: str, fonte: Path, registros: list[dict] | None = None,
+) -> tuple[list[str], list[str], list[int]]:
+    """Confere a origem e a sequência das partes antes de publicar ou reutilizar a leitura."""
+    from identidade_documental.frontmatter import hash_integral_confere
 
-    linhas_limpas = []
-    for linha in ficha.splitlines():
-        texto = linha.strip()
-        if texto in {"****", "**", "---"}:
-            continue
-        if texto.lower().startswith(("este esboço", "essa ficha", "esta ficha")):
-            continue
-        linhas_limpas.append(linha)
-    return "\n".join(linhas_limpas).strip()
-
-
-def limpar_tag(tag: str) -> str:
-    """Normaliza uma palavra-chave para tag simples de Obsidian."""
-    tag = limpar_palavra_chave(tag)
-    if not tag:
-        return ""
-    tag = tag.strip().lower()
-    tag = re.sub(r"[^\w\s-]", "", tag, flags=re.UNICODE)
-    tag = re.sub(r"\s+", "-", tag)
-    tag = re.sub(r"-{2,}", "-", tag)
-    return tag.strip("-")
-
-
-def chave_palavra_chave(valor: str) -> str:
-    """Cria chave sem acentos, espaços ou hífens para deduplicação semântica simples."""
-    valor = unicodedata.normalize("NFKD", valor.casefold())
-    valor = "".join(c for c in valor if not unicodedata.combining(c))
-    return re.sub(r"[^a-z0-9]+", "", valor)
-
-
-def limpar_e_deduplicar_palavras(valores: list[str], limite: int | None = None, *,
-                                 preservar_pontuacao: bool = False) -> list[str]:
-    resultado: list[str] = []
-    vistas: set[str] = set()
-    for valor in valores:
-        limpo = limpar_palavra_chave(valor, preservar_pontuacao=preservar_pontuacao)
-        chave = chave_palavra_chave(limpo)
-        if not limpo or not chave or chave in vistas:
-            continue
-        vistas.add(chave)
-        resultado.append(limpo)
-        if limite is not None and len(resultado) >= limite:
-            break
-    return resultado
-
-
-def limpar_e_deduplicar_tags(valores: list[str], limite: int | None = None) -> list[str]:
-    resultado: list[str] = []
-    vistas: set[str] = set()
-    for valor in valores:
-        tag = limpar_tag(valor)
-        chave = chave_palavra_chave(tag)
-        if not tag or not chave or chave in vistas:
-            continue
-        vistas.add(chave)
-        resultado.append(tag)
-        if limite is not None and len(resultado) >= limite:
-            break
-    return resultado
-
-
-# ─────────────────────────────────────────────
-# 5. EXPORTADOR OBSIDIAN
-# ─────────────────────────────────────────────
-
-def gerar_leitura_bruta_obsidian(doc: dict, leituras: list[str],
-                                  palavras_chave: list[str], n_chunks: int,
-                                  chunk_words: list[int]) -> str:
-    """Gera o Markdown da leitura bruta, separada da ficha interpretativa."""
-    palavras_chave_limpas = limpar_e_deduplicar_palavras(palavras_chave, 16)
-    tags_final = limpar_e_deduplicar_tags(doc["tags"] + palavras_chave_limpas, 16)
-    data = doc.get("data_publicacao") or datetime.now().strftime("%Y-%m-%d")
-    frontmatter = {
-        "titulo":           doc["titulo"],
-        "arquivo-original": doc["caminho"].name,
-        "fonte-caminho":     str(doc["caminho"].resolve()),
-        "fonte-sha256": sha256_arquivo(doc["caminho"]),
-        "tipo":             "leitura-bruta",
-        "tags":             tags_final,
-        "palavras-chave":   palavras_chave_limpas,
-        "tamanho-palavras": doc["tamanho"],
-        "chunks-processados": n_chunks,
-        "palavras-por-chunk": chunk_words,
-        "data-indexacao":   data,
-        "provedor-leitura": doc.get("provedor_leitura", "ollama"),
-        "modelo-leitura":   doc.get("modelo", "qwen3:8b"),
-        "modelo-ollama":    doc.get("modelo", "qwen3:8b") if doc.get("provedor_leitura", "ollama") == "ollama" else "",
-        "provedor-ficha":   doc.get("provedor_ficha", "ollama"),
-        "modelo-ficha": doc.get("modelo_consolidacao", doc.get("modelo", "qwen3:8b")),
-        "modelo-consolidacao": doc.get("modelo_consolidacao", doc.get("modelo", "qwen3:8b")),
-        "provedor-embedding": doc.get("provedor_embedding", ""),
-        "modelo-embedding": doc.get("modelo_embedding", ""),
-        "revisao-humana":   False,
-    }
-    if doc.get("formato_geracao"):
-        frontmatter["formato-geracao"] = doc["formato_geracao"]
-    frontmatter["papel"] = "leitura"
-    for campo in ("rato_id", "obra_id", "documento_id", "deriva_de_documento_id"):
-        if doc.get(campo) is not None:
-            frontmatter[campo] = doc[campo]
-    for campo in ("author", "authors", "year", "doi", "url", "journal", "tipo", "instituicao"):
-        if campo in doc["meta"] and campo != "tipo":
-            frontmatter[campo] = doc["meta"][campo]
-    yaml_str = renderizar_frontmatter(frontmatter) + "\n"
-    partes = "\n\n---\n\n".join(
-        [f"## Parte {i+1}\n\n{leitura.strip()}" for i, leitura in enumerate(leituras)]
-    )
-
-    return f"""---
-{yaml_str}---
-
-# Leitura bruta · {doc["titulo"]}
-
-> Extração fiel gerada automaticamente por pipeline {doc.get("provedor_leitura", "ollama")} · {data}
-> Arquivo original: `{doc["caminho"].name}` · {doc["tamanho"]} palavras · {n_chunks} chunk(s)
-
----
-
-{partes}
-"""
-
-
-def gerar_ficha_obsidian(doc: dict, ficha: str, palavras_chave: list[str],
-                          n_chunks: int, chunk_words: list[int]) -> str:
-    """Gera o conteúdo Markdown da ficha Obsidian."""
-    palavras_chave_limpas = limpar_e_deduplicar_palavras(
-        palavras_chave, preservar_pontuacao=doc.get("formato_geracao") == "json_schema",
-    )
-    tags_final = limpar_e_deduplicar_tags(doc["tags"])
-
-    data = doc.get("data_publicacao") or datetime.now().strftime("%Y-%m-%d")
-    frontmatter = {
-        "titulo":           doc["titulo"],
-        "arquivo-original": doc["caminho"].name,
-        "fonte-caminho":     str(doc["caminho"].resolve()),
-        "fonte-sha256": sha256_arquivo(doc["caminho"]),
-        "tags":             tags_final,
-        "palavras-chave":   palavras_chave_limpas,
-        "tamanho-palavras": doc["tamanho"],
-        "chunks-processados": n_chunks,
-        "palavras-por-chunk": chunk_words,
-        "data-indexacao":   data,
-        "provedor-leitura": doc.get("provedor_leitura", "ollama"),
-        "modelo-leitura":   doc.get("modelo", "qwen3:8b"),
-        "provedor-ficha":   doc.get("provedor_ficha", "ollama"),
-        "modelo-ficha": doc.get("modelo_consolidacao", doc.get("modelo", "qwen3:8b")),
-        "modelo-ollama":    doc.get("modelo", "qwen3:8b") if doc.get("provedor_leitura", "ollama") == "ollama" else "",
-        "modelo-consolidacao": doc.get("modelo_consolidacao", doc.get("modelo", "qwen3:8b")),
-        "provedor-embedding": doc.get("provedor_embedding", ""),
-        "modelo-embedding": doc.get("modelo_embedding", ""),
-        "revisao-humana":   False,
-    }
-    if doc.get("formato_geracao"):
-        frontmatter["formato-geracao"] = doc["formato_geracao"]
-    frontmatter["papel"] = "ficha"
-    for campo in ("rato_id", "obra_id", "documento_id", "deriva_de_documento_id"):
-        if doc.get(campo) is not None:
-            frontmatter[campo] = doc[campo]
-
-    # Adiciona metadados originais se existirem
-    for campo in ("author", "authors", "year", "doi", "url", "journal", "tipo", "instituicao"):
-        if campo in doc["meta"]:
-            frontmatter[campo] = doc["meta"][campo]
-
-    yaml_str  = renderizar_frontmatter(frontmatter) + "\n"
-    alvos = limpar_e_deduplicar_tags(tags_final + palavras_chave_limpas, 6)
-    links_str = " ".join(f"[[{t}]]" for t in alvos)
-
-    return f"""---
-{yaml_str}---
-
-# {doc["titulo"]}
-
-> Ficha gerada automaticamente por pipeline {doc.get("provedor_ficha", "ollama")} · {data}
-> Arquivo original: `{doc["caminho"].name}` · {doc["tamanho"]} palavras · {n_chunks} chunk(s)
-
----
-
-{ficha}
-
----
-
-## Tags e Conexões
-
-{links_str}
-"""
-
-
-def carregar_leitura_bruta_processada(leitura_path: Path) -> tuple[list[str], list[str], list[int]]:
-    """Lê uma leitura bruta já gerada e recupera partes/palavras-chave."""
-    texto = leitura_path.read_text(encoding="utf-8")
     meta, corpo = extrair_frontmatter(texto)
-    partes = re.split(r"\n---\n\n## Parte\s+\d+\n\n", "\n" + corpo)
-    leituras = [p.strip() for p in partes[1:] if p.strip()]
+    if meta.get("tipo") != "leitura-bruta":
+        raise ValueError("Informe um Markdown de leitura bruta do Roer.")
+    if (meta.get("arquivo-original") != fonte.name
+            or hash_integral_confere(fonte.read_bytes(), meta.get("fonte-sha256")) is None):
+        raise ValueError("A proveniência da leitura bruta não coincide com a fonte atual.")
+
+    blocos = re.split(r"\n---\n\n## Parte (\d+)\n\n", "\n" + corpo)
+    numeros = [int(n) for n in blocos[1::2]]
+    if not numeros or numeros != list(range(1, len(numeros) + 1)):
+        raise ValueError("As partes devem estar presentes uma única vez e em ordem.")
+    if meta.get("chunks-processados") != len(numeros):
+        raise ValueError("O número de partes diverge dos metadados da leitura.")
+    if registros is not None:
+        if len(registros) != len(numeros) or any(
+            registro["identidade"]["partes_fornecidas"] != [parte]
+            for parte, registro in enumerate(registros, 1)
+        ):
+            raise ValueError("Ordem ou escopo das leituras estruturadas divergente")
+    leituras = [parte.strip() for parte in blocos[2::2]]
+    if registros is None:
+        for numero, leitura in enumerate(leituras, 1):
+            validar_leitura_parcial(leitura, numero)
+    return leituras, meta.get("palavras-chave") or [], meta.get("palavras-por-chunk") or []
+
+
+def carregar_leitura_bruta_processada(
+    leitura_path: Path, *, fonte: Path | None = None,
+) -> tuple[list[str], list[str], list[int]]:
+    """Na retomada do Roer, valida a leitura contra a fonte antes de reutilizá-la."""
+    texto = leitura_path.read_text(encoding="utf-8")
+    if fonte is not None:
+        return validar_leitura_bruta(texto, fonte)
+    meta, corpo = extrair_frontmatter(texto)
+    leituras = partes_leitura_bruta(corpo)
     palavras_chave = meta.get("palavras-chave", []) or []
     chunk_words = meta.get("palavras-por-chunk", []) or []
     return leituras, palavras_chave, chunk_words
@@ -2489,9 +1318,7 @@ def _dependencias_fluxo_estruturado():
         solicitar_resposta=solicitar_resposta,
         consolidar_unidades=consolidar_unidades,
         formatar_partes_cobertas=formatar_partes_cobertas,
-        max_unidades_finais=MAX_UNIDADES_FINAIS,
         max_rodadas_sintese=MAX_RODADAS_SINTESE,
-        grupo_max_partes=GRUPO_MAX_PARTES,
         timeout_segundos=TIMEOUT_SEGUNDOS,
         ollama_url=OLLAMA_URL,
     )
@@ -2505,12 +1332,11 @@ def _verificar_preflight_documento(
     modo: str,
     formato_saida: str,
     forcar: bool,
-    *,
-    destino_embeddings: Path | None = None,
 ) -> tuple[str, str, bool, dict | None]:
     """Valida origem e atualidade antes de pular ou permitir publicação."""
     def falha(causa, etapa):
         return formato_saida, modo, forcar, {
+            "repetir_comando": False,
             "arquivo": caminho.name, "status": f"ERRO: {causa}",
             "estado_integridade": "incompleto", "etapas_concluidas": [],
             "etapas_pendentes": [etapa], "causa": causa, "indexada": False,
@@ -2543,26 +1369,31 @@ def _verificar_preflight_documento(
             if (caminho_registrado and caminho_registrado != origem
                     or nome_registrado and nome_registrado != caminho.name):
                 return falha(f"{destino.name} pertence a outra fonte. Use destinos separados.", "origem dos derivados")
-        if destino_embeddings is not None and destino_embeddings.exists():
-            with destino_embeddings.open(encoding="utf-8") as arquivo:
-                origens = {json.loads(linha).get("caminho") for linha in arquivo if linha.strip()}
-            if not origens or None in origens:
-                return falha(f"Origem não confirmada para {destino_embeddings.name}. "
-                             "Use destinos separados.", "origem dos embeddings")
-            if any(str(Path(item).resolve()) != origem for item in origens):
-                return falha(f"{destino_embeddings.name} pertence a outra fonte. "
-                             "Use destinos separados.", "origem dos embeddings")
-        fonte_sha = sha256_arquivo(caminho)
+        fonte_bytes = caminho.read_bytes()
+        fonte_sha = hashlib.sha256(fonte_bytes).hexdigest()
+        meta, corpo = extrair_frontmatter(fonte_bytes.decode("utf-8"))
+        corpo_sha = hash_texto_sqlite(corpo)
     except (OSError, ValueError, AttributeError, TypeError) as erro:
         return falha(f"leitura da fonte ou dos derivados: {erro}", "origem dos derivados")
 
     def verificar_atualidade(hash_atual):
         for destino, meta_derivado in derivados.items():
+            corpo_publicado = meta_derivado.get("fonte-conteudo-sha256")
             publicado = meta_derivado.get("fonte-sha256")
             if not publicado:
                 return falha(f"Atualidade indeterminada em {destino.name}: sem hash histórico. "
-                             "Use destinos separados.", "atualidade dos derivados")
-            if publicado != hash_atual and (not forcar
+                             "O --forcar preserva arquivos sem origem comprovada. Para uma nova leitura, "
+                             "use Completo na Toca e aceite criar uma versão de comparação. "
+                             "Para aproveitar a leitura antiga, é preciso validar e migrar o par.", "atualidade dos derivados")
+            if corpo_publicado:
+                atual = corpo_publicado == corpo_sha
+            else:
+                # Hash integral legado: o ficheiro igual, ou igual exceto pela
+                # linha doc_uid inscrita depois (verificação explícita, sem recálculo).
+                from identidade_documental.frontmatter import hash_integral_confere
+                atual = publicado == hash_atual or (
+                    hash_integral_confere(fonte_bytes, publicado) == "integral_sem_doc_uid")
+            if not atual and (not forcar
                                             or (modo == "fichar" and destino == leitura_path)
                                             or meta_derivado.get("fonte-caminho") != origem):
                 return falha(f"Derivado desatualizado: {destino.name}. Use destinos separados ou "
@@ -2573,21 +1404,15 @@ def _verificar_preflight_documento(
     if pendencia:
         return pendencia
     try:
-        meta, _ = extrair_frontmatter(caminho.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError) as erro:
-        return falha(f"leitura da fonte: {erro}", "origem dos derivados")
-    try:
-        verificar_markdown(caminho, meta, REPO_ROOT)
+        pdf = localizar_pdf(caminho, meta, REPO_ROOT)
+        conversao = meta.get("conversao") if isinstance(meta.get("conversao"), dict) else {}
+        pdf_registrado = conversao.get("pdf-sha256")
+        if pdf is not None and pdf_registrado and sha256_arquivo(pdf) != pdf_registrado:
+            raise ValueError("PDF de origem diverge do SHA-256 declarado")
     except Exception as erro:
-        return falha(f"verificação PDF: {erro}", "verificação do Markdown")
-    try:
-        fonte_verificada = sha256_arquivo(caminho)
-    except OSError as erro:
-        return falha(f"releitura da fonte: {erro}", "origem dos derivados")
-    if fonte_verificada != fonte_sha:
-        pendencia = verificar_atualidade(fonte_verificada)
-        if pendencia:
-            return pendencia
+        return falha(f"origem PDF: {erro}", "origem documental")
+    if sha256_arquivo(caminho) != fonte_sha:
+        return falha("Markdown modificado durante a verificação", "atualidade da fonte")
 
     retomar = estado_anterior.get("estado_integridade") in {"incompleto", "requer_revisao"}
     vai_publicar = forcar or retomar or (
@@ -2596,7 +1421,7 @@ def _verificar_preflight_documento(
     if vai_publicar:
         destinos_gravaveis = {
             "completo": (leitura_path, saida_path),
-            "indexar": (leitura_path,),
+            "leitura": (leitura_path,),
             "fichar": (saida_path,),
         }[modo]
         for destino in destinos_gravaveis:
@@ -2610,7 +1435,7 @@ def _verificar_preflight_documento(
             "estado_integridade": "pulado", "etapas_concluidas": ["ficha", "leitura"],
             "etapas_pendentes": [], "indexada": False, "causa": "saídas já existentes",
         }
-    if modo == "indexar" and leitura_path.exists() and not forcar:
+    if modo == "leitura" and leitura_path.exists() and not forcar:
         return formato_saida, modo, forcar, {
             "arquivo": caminho.name, "status": "pulado (leitura já existe)",
             "estado_integridade": "pulado", "etapas_concluidas": ["leitura"],
@@ -2632,9 +1457,6 @@ def _preparar_documento_e_contexto(
     modelo_consolidacao: str,
     provedor_leitura: str,
     provedor_ficha: str,
-    modelo_embedding: str,
-    provedor_embedding: str,
-    gerar_embeddings: bool,
     reutilizar_orcamentos_openai: bool,
     ctx_doc: ContextoDocumento,
 ) -> tuple[dict, str, str]:
@@ -2646,8 +1468,6 @@ def _preparar_documento_e_contexto(
     doc["provedor_leitura"] = provedor_leitura
     doc["provedor_ficha"] = provedor_ficha
     doc["modelo_consolidacao"] = modelo_consolidacao or modelo
-    doc["modelo_embedding"] = modelo_embedding if gerar_embeddings else ""
-    doc["provedor_embedding"] = provedor_embedding if gerar_embeddings else ""
     titulo_prompt = identificar_documento_para_prompt(doc)
     return doc, titulo_prompt, caminho.stem
 
@@ -2671,6 +1491,9 @@ def _executar_fase_leitura(
     provedor_ficha: str,
     modelo: str,
     orcamento_leitura_openai: int,
+    contexto_leitura_ollama: int,
+    orcamento_leitura_ollama: int,
+    leitura_experimental: bool,
     think_leitura: bool | None,
     registros,
     deps_fluxo,
@@ -2690,22 +1513,26 @@ def _executar_fase_leitura(
 
         chunks = quebrar_em_chunks(doc["corpo"], max_palavras=chunk_palavras,
                                   sobreposicao=chunk_sobreposicao)
+        doc["segmentacao"] = {"max_palavras": chunk_palavras, "sobreposicao": chunk_sobreposicao}
         chunk_words = [len(chunk.split()) for chunk in chunks]
         todas_kw = list(doc["tags"])
         for parte, chunk in enumerate(chunks, 1):
             if retomar_markdown:
                 leitura, kw = resumir_chunk(
                     chunk, modelo, titulo_prompt, parte, len(chunks), nome_cache, provedor_leitura,
-                    somente_cache=True, orcamento_openai=orcamento_leitura_openai, think=think_leitura,
+                    somente_cache=True, orcamento_openai=orcamento_leitura_openai,
+                    contexto_ollama=contexto_leitura_ollama, orcamento_ollama=orcamento_leitura_ollama, think=think_leitura,
+                    experimental=leitura_experimental,
                     ctx_doc=ctx_doc,
                 )
             else:
-                limite = orcamento_leitura_openai if provedor_leitura == "openai" else ORCAMENTO_LEITURA
+                limite = orcamento_leitura_openai if provedor_leitura == "openai" else orcamento_leitura_ollama
                 registro = leitura_json(
                     deps_fluxo, registros, titulo_prompt, chunk, parte, len(chunks), provedor_leitura, modelo,
                     limite, think_leitura, modo == "fichar" or somente_cache_leituras
                     or somente_cache_sinteses or retomar_na_rodada > 1,
-                    ctx_doc=ctx_doc,
+                    ctx_doc=ctx_doc, contexto_ollama=contexto_leitura_ollama,
+                    experimental=leitura_experimental,
                 )
                 registros_leitura.append(registro)
                 objeto = registro["resultado"]["objeto"]
@@ -2723,23 +1550,21 @@ def _executar_fase_leitura(
     elif modo == "fichar":
         if not leitura_path.exists():
             return chunks, chunk_words, leituras, todas_kw, registros_leitura, leitura_conteudo, {
-                "arquivo": caminho.name, "status": "ERRO: leitura bruta não encontrada; rode --modo indexar primeiro",
+                "arquivo": caminho.name, "status": "ERRO: leitura bruta não encontrada; rode --modo leitura primeiro",
                 "estado_integridade": "incompleto", "etapas_concluidas": [],
                 "etapas_pendentes": ["leitura bruta"],
-                "causa": "leitura bruta não encontrada; execute --modo indexar e depois --modo fichar",
+                "causa": "leitura bruta não encontrada; execute --modo leitura e depois --modo fichar",
                 "indexada": False,
             }
-        leituras, _, chunk_words = carregar_leitura_bruta_processada(leitura_path)
+        leituras, _, chunk_words = carregar_leitura_bruta_processada(leitura_path, fonte=caminho)
         validar_entrada_unidades([(f"[Parte {i + 1}]", texto) for i, texto in enumerate(leituras)])
-        esperadas = int((extrair_frontmatter(leitura_path.read_text(encoding="utf-8"))[0].get("chunks-processados") or 0))
-        if esperadas and len(leituras) != esperadas:
-            raise FalhaGeracao(f"Leitura bruta incompleta: {len(leituras)}/{esperadas} partes")
     else:
         chunks = quebrar_em_chunks(
             doc["corpo"],
             max_palavras=chunk_palavras,
             sobreposicao=chunk_sobreposicao,
         )
+        doc["segmentacao"] = {"max_palavras": chunk_palavras, "sobreposicao": chunk_sobreposicao}
         chunk_words = [len(chunk.split()) for chunk in chunks]
         todas_kw = list(doc["tags"])
         total_partes = len(chunks)
@@ -2753,6 +1578,8 @@ def _executar_fase_leitura(
                 nome_arquivo=nome_cache,
                 provedor_leitura=provedor_leitura,
                 orcamento_openai=orcamento_leitura_openai,
+                contexto_ollama=contexto_leitura_ollama, orcamento_ollama=orcamento_leitura_ollama,
+                experimental=leitura_experimental,
                 think=think_leitura,
                 somente_cache=somente_cache_leituras or somente_cache_sinteses or (
                     retomar_na_rodada > 1 and provedor_ficha == "openai"
@@ -2786,8 +1613,6 @@ def _executar_fase_ficha(
     provedor_ficha: str,
     modelo: str,
     modelo_consolidacao: str,
-    modelo_embedding: str,
-    gerar_embeddings: bool,
     orcamentos_openai: tuple[int, ...],
     orcamentos_locais: tuple[int, ...],
     orcamento_ficha_openai: int,
@@ -2800,12 +1625,26 @@ def _executar_fase_ficha(
     registros,
     deps_fluxo,
     ctx_doc: ContextoDocumento,
+    limite_contexto_consolidacao: int | None = None,
+    ficha_generativa_legada: bool = False,
 ) -> str:
-    """Consolida leituras em sínteses/ficha final e renderiza o Markdown da ficha."""
-    if estruturado:
+    """Monta a ficha; a consolidação generativa permanece disponível por opção."""
+    interno = doc.pop("plano_interno", None)
+    if interno is not None:
+        from sintese_imanente import metadados
+        doc["sintese_interna"] = metadados(interno)
+    if interno is None and not ficha_generativa_legada and estruturado:
+        from contratos_roer import montar_ficha_leituras
+        ficha_texto, kw_final, data_ficha = montar_ficha_leituras(registros_leitura, len(leituras))
+        doc["formato_geracao"] = "json_schema"
+        doc["estrategia_consolidacao"] = "programatica_f1"
+        doc["data_publicacao"] = data_ficha
+    elif interno is None and not ficha_generativa_legada:
+        raise ValueError("Ficha programática exige leituras JSON canônicas; use --ficha-generativa-legada para Markdown")
+    elif estruturado:
         from fluxo_estruturado_roer import sintetizar_e_fichar
 
-        ficha_texto, kw_final, data_ficha = sintetizar_e_fichar(
+        ficha_texto, kw_final, data_ficha, estrategia_efetiva = sintetizar_e_fichar(
             deps_fluxo, registros, titulo_prompt, leituras, registros_leitura, nome_cache,
             provedor_ficha, modelo_consolidacao or modelo,
             orcamentos_openai if provedor_ficha == "openai" else orcamentos_locais,
@@ -2813,8 +1652,13 @@ def _executar_fase_ficha(
             think_sintese, think_ficha, temperatura_ficha_ollama if provedor_ficha == "ollama" else 0.5,
             legado=retomar_markdown, somente_cache_sinteses=somente_cache_sinteses,
             retomar=retomar_na_rodada, ctx_doc=ctx_doc,
+            limite_contexto=limite_contexto_consolidacao, interno=interno,
         )
         doc["formato_geracao"] = "json_schema"
+        doc["estrategia_consolidacao"] = (
+            "direta" if estrategia_efetiva == "direta" else "condensacao")
+        if interno is not None:
+            doc["estrategia_consolidacao"] = "imanente_bge_" + doc["estrategia_consolidacao"]
         doc["data_publicacao"] = data_ficha
     else:
         ficha_texto, kw_final = consolidar_resumos(
@@ -2822,7 +1666,6 @@ def _executar_fase_ficha(
             leituras,
             modelo_consolidacao or modelo,
             nome_cache,
-            modelo_embedding if gerar_embeddings else "",
             provedor_ficha=provedor_ficha,
             orcamentos_openai=orcamentos_openai,
             retomar_na_rodada=retomar_na_rodada,
@@ -2831,35 +1674,51 @@ def _executar_fase_ficha(
             think_sintese=think_sintese,
             think_ficha=think_ficha,
             temperatura_ficha_ollama=temperatura_ficha_ollama,
+            limite_contexto=limite_contexto_consolidacao,
             ctx_doc=ctx_doc,
         )
     return gerar_ficha_obsidian(doc, ficha_texto, kw_final, len(leituras), chunk_words)
 
 
-def _garantir_banco_inicializado(sqlite_busca_path: Path, ctx_doc: ContextoDocumento) -> None:
-    """Inicializa schema FTS e identidade uma única vez por execução e banco."""
-    if ctx_doc.execucao is None:
-        conectar_sqlite_busca(sqlite_busca_path).close()
-        return
-    chave = sqlite_busca_path.resolve()
-    with ctx_doc.execucao.sqlite_lock:
-        if chave not in ctx_doc.execucao._schemas_inicializados:
-            conectar_sqlite_busca(sqlite_busca_path).close()
-            ctx_doc.execucao._schemas_inicializados.add(chave)
+def _fonte_catalogada(doc, banco):
+    """Confere a identidade do Arrumar sem criar tabelas nem resegmentar o original."""
+    from contextlib import closing
+    from config_rato import raiz_da_base_ativa
+    from arrumar_vetorial import fonte_aprovada, fonte_atual
 
-
-_CAMPOS_PROVENIENCIA = ("rato_id", "obra_id", "documento_id", "deriva_de_documento_id")
-
-
-def _inscrever_proveniencia(conteudo, proveniencia):
-    meta, corpo = extrair_frontmatter(conteudo, strip_corpo=False)
-    atual = {campo: meta.pop(campo) for campo in _CAMPOS_PROVENIENCIA if campo in meta}
-    meta.update(proveniencia)
-    texto = conteudo if atual == proveniencia else f"---\n{renderizar_frontmatter(meta)}\n---\n{corpo}"
-    return texto, meta
+    caminho = Path(doc["caminho"])
+    raiz = raiz_da_base_ativa(banco)
+    with closing(abrir_indice_leitura(banco)) as conn:
+        if raiz is not None:
+            fonte = fonte_atual(conn, fonte_aprovada(raiz, caminho))
+            if fonte["obra_id"] is not None:
+                obra = conn.execute("SELECT rato_id FROM obras WHERE id=?", (fonte["obra_id"],)).fetchone()
+                if not obra or fonte["rato_id"] not in (None, obra[0]):
+                    raise ValueError("Identidade da obra diverge da fonte aprovada no Arrumar.")
+                fonte["rato_id"] = obra[0]
+        else:
+            # Catálogos isolados não possuem necessariamente a projeção P6.
+            linha = conn.execute("""
+                SELECT d.id AS documento_id, d.obra_id, d.hash, o.rato_id
+                FROM documentos d LEFT JOIN obras o ON o.id=d.obra_id
+                WHERE d.caminho=? AND d.papel='fonte_textual'
+            """, (str(caminho),)).fetchone()
+            if linha is None:
+                raise ValueError("Fonte ausente do catálogo. Execute o Arrumar antes de roer.")
+            fonte = dict(linha)
+    if fonte["hash"] != hash_texto_sqlite(doc["corpo"]) or ler_arquivo(caminho)["corpo"] != doc["corpo"]:
+        raise ValueError("Original alterado. Atualize o Arrumar antes de roer.")
+    for campo in ("documento_id", "obra_id", "rato_id", "doc_uid"):
+        valor = doc.get(campo) or doc["meta"].get(campo)
+        if valor is not None and campo in fonte and valor != fonte[campo]:
+            raise ValueError(f"{campo} diverge do catálogo do Arrumar.")
+    return fonte
 
 
 def _publicar_sem_indexacao(destino, conteudo, proveniencia):
+    conteudo = _com_identidade_documental(destino, conteudo)
+    if extrair_frontmatter(conteudo)[0].get("papel") == "ficha":
+        conteudo = _preparar_ficha_publicacao(destino, conteudo)
     novo, _ = _inscrever_proveniencia(conteudo, proveniencia)
     if destino.exists():
         anterior = destino.read_text(encoding="utf-8")
@@ -2868,7 +1727,7 @@ def _publicar_sem_indexacao(destino, conteudo, proveniencia):
         meta, _ = extrair_frontmatter(anterior)
         if meta.get("documento_id") is not None:
             raise FalhaGeracao(f"{destino.name} já possui identidade no banco; use outro destino "
-                               "ou publique com indexação.")
+                               "ou registre os derivados no catálogo.")
     gravar_texto(destino, novo)
 
 
@@ -2899,56 +1758,70 @@ def _proveniencia_fichar(banco, fonte, leitura, corpo_fonte, leituras):
     return {}
 
 
-def _publicar_derivado(conn, destino, doc, conteudo, papel, pai, rato_id):
+def _publicar_derivado(conn, destino, doc, conteudo, papel, pai, rato_id,
+                      *, estado_pai_esperado=None):
+    from identidade_documental.producao import uid_para_destino
+    from identidade_documental.contrato import novo_doc_uid
+
+    anterior = conn.execute("SELECT id, meta_json FROM documentos WHERE caminho = ?", (str(destino),)).fetchone()
+    reservado = json.loads(anterior["meta_json"] or "{}").get("doc_uid") if anterior else None
+    uid = reservado or (uid_para_destino(destino) if destino.exists() else novo_doc_uid())
+    conteudo = _com_identidade_documental(destino, conteudo, uid)
+    if papel == "ficha":
+        conteudo = _preparar_ficha_publicacao(destino, conteudo)
     documento_id = registrar_documento_derivado(
         conn, caminho=str(destino), titulo=doc["titulo"], corpo=None,
         obra_id=int(doc["obra_id"]), papel=papel, deriva_de_documento_id=pai,
+        meta={"doc_uid": uid} if uid else None,
     )
     proveniencia = dict(rato_id=rato_id, obra_id=doc["obra_id"], documento_id=documento_id,
                        deriva_de_documento_id=pai)
     texto, meta = _inscrever_proveniencia(conteudo, proveniencia)
     esperado = texto.encode("utf-8")
     # Uma republicação interrompida mantém o ID e o último hash confirmado.
-    conn.execute(
-        "UPDATE documentos SET identidade_status = 'pendente' WHERE id = ?",
-        (documento_id,),
-    )
+    conn.execute("UPDATE documentos SET identidade_status = 'pendente' WHERE id = ?", (documento_id,))
     conn.commit()
     gravar_texto(destino, texto)
     publicado = destino.read_bytes()
     if publicado != esperado:
         raise FalhaGeracao(f"Conteúdo publicado diverge do documento preparado: {destino.name}")
     confirmar_publicacao_derivada(conn, documento_id, publicado, meta)
+    if uid is not None:
+        from identidade_documental.operacao import confirmar_derivacao
+        confirmar_derivacao(conn, documento_id, pai, estado_pai_esperado=estado_pai_esperado)
     return proveniencia
 
 
-def _publicar_derivados_indexados(doc, chunks, leitura_path, leitura_conteudo,
-                                 saida_path, conteudo, banco, ctx_doc):
+def _publicar_derivados(doc, leitura_path, leitura_conteudo,
+                        saida_path, conteudo, banco, ctx_doc):
     from contextlib import closing, nullcontext
 
-    _garantir_banco_inicializado(banco, ctx_doc)
     lock = ctx_doc.execucao.sqlite_lock if ctx_doc.execucao is not None else nullcontext()
-    with lock:
-        # Um campo ausente na fonte não substitui o papel já atribuído pelo banco.
-        if "papel" not in doc["meta"]:
-            doc.pop("papel", None)
-        indexar_chunks_sqlite(doc=doc, chunks=chunks, db_path=banco)
-        fonte_documento_id = doc.get("documento_id")
-        if fonte_documento_id is not None and doc.get("obra_id") is not None:
+    with lock, bloqueio_indice(banco):
+        fonte = _fonte_catalogada(doc, banco)
+        if fonte["obra_id"] is not None:
+            if not fonte["rato_id"]:
+                raise FalhaGeracao("Obra SQLite inexistente; publicação interrompida.")
+            doc = dict(doc, obra_id=fonte["obra_id"])
             with closing(conectar_sqlite(banco, criar_diretorio=False)) as conn:
-                rato_id = conn.execute("SELECT rato_id FROM obras WHERE id = ?", (doc["obra_id"],)).fetchone()
-                if rato_id is None:
-                    raise FalhaGeracao("Obra SQLite inexistente; publicação interrompida.")
                 identidade_leitura = _publicar_derivado(
-                    conn, leitura_path, doc, leitura_conteudo, "leitura", fonte_documento_id, rato_id[0],
+                    conn, leitura_path, doc, leitura_conteudo, "leitura", fonte["documento_id"], fonte["rato_id"],
+                    estado_pai_esperado=doc["corpo_sha256"],
                 )
                 if conteudo is not None:
+                    _, corpo_leitura = extrair_frontmatter(leitura_conteudo)
                     _publicar_derivado(conn, saida_path, doc, conteudo, "ficha",
-                                       identidade_leitura["documento_id"], rato_id[0])
+                                       identidade_leitura["documento_id"], fonte["rato_id"],
+                                       estado_pai_esperado=hash_texto_sqlite(corpo_leitura))
                 return identidade_leitura
         _publicar_sem_indexacao(leitura_path, leitura_conteudo, {})
         if conteudo is not None:
             _publicar_sem_indexacao(saida_path, conteudo, {})
+        # Fontes legadas sem obra não reservam linhas para os derivados.
+        # A sincronização registra a identidade material no P6.
+        from identidade_documental.operacao import sincronizar_indice_ativo
+        if not sincronizar_indice_ativo(banco):
+            raise FalhaGeracao("Derivados gravados, mas a sincronização P6 falhou.")
         return {}
 
 
@@ -2976,14 +1849,76 @@ def _registrar_diagnostico_falha_documento(
             "causa": causa, "indexada": False}
 
 
+def _completar_relacoes(caminho, leitura, ficha, db, provedor, modelo, ctx_doc, *, comparar=False):
+    """Etapa retomável. Uma falha não invalida a interpretação já concluída."""
+    from contextlib import closing
+    from relacoes_roer import compor
+
+    resultado = dict(arquivo=caminho.name, etapas_concluidas=["leitura", "ficha"], indexada=not comparar)
+    try:
+        anterior = ficha.read_text(encoding="utf-8")
+        meta, corpo = extrair_frontmatter(anterior, strip_corpo=False)
+        if not meta.get("geracao-corpo-sha256") or not meta.get("geracao-meta-sha256"):
+            raise ValueError("Ficha sem assinaturas de geração. Preserve a ficha antiga.")
+        # Recusar alterações humanas ambíguas antes da chamada ao provedor.
+        sem_notas = re.split(r"(?m)^## Notas do investigador\s*$", corpo, maxsplit=1)[0]
+        _preparar_ficha_publicacao(ficha, f"---\n{renderizar_frontmatter(meta)}\n---\n{sem_notas}")
+        leitura_sha = sha256_arquivo(leitura)
+        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            vinculo = conn.execute("""
+                SELECT f.obra_id, l.id, o.rato_id FROM documentos f
+                JOIN documentos l ON l.id=f.deriva_de_documento_id AND l.obra_id=f.obra_id
+                JOIN documentos d ON d.id=l.deriva_de_documento_id AND d.obra_id=f.obra_id
+                JOIN obras o ON o.id=f.obra_id
+                WHERE f.caminho=? AND l.caminho=? AND d.caminho=? AND l.hash=?
+                  AND f.papel='ficha' AND l.papel='leitura' AND d.papel='fonte_textual'
+                  AND l.identidade_status='confirmada' AND f.identidade_status='confirmada'
+            """, (str(ficha), str(leitura), str(caminho), leitura_sha)).fetchone()
+        if not vinculo:
+            # Originais já presentes no Arrumar podem não ter obra_id operacional.
+            # Preservar nesse caso a publicação sem reserva SQLite usada pelo Roer.
+            meta_leitura = extrair_frontmatter(leitura.read_text(encoding="utf-8"))[0]
+            if (meta.get("documento_id") is not None or meta_leitura.get("documento_id") is not None
+                    or any(m.get("fonte-caminho") != str(caminho.resolve())
+                           or m.get("fonte-conteudo-sha256") != meta.get("fonte-conteudo-sha256")
+                           for m in (meta, meta_leitura))):
+                raise ValueError("Vínculo entre original, leitura e ficha não confirmado.")
+
+        def gerar(prompt):
+            resposta = chamar_modelo_ficha(prompt, provedor, modelo, num_predict=3200,
+                                           temperature=0.2, etapa="relacional", think=False, ctx_doc=ctx_doc)
+            if ctx_doc.ultima_etapa.get("aviso"):
+                raise FalhaGeracao("Resposta relacional truncada ou com aviso.")
+            return resposta
+
+        print(f"Leitura relacional · BGE-M3 local · interpretação {provedor}/{modelo}")
+        novo = compor(anterior, Path.cwd().resolve(), db, caminho, provedor, modelo, gerar)
+        from contextlib import nullcontext
+        with (nullcontext() if comparar else bloqueio_indice(db)):
+            if ficha.read_text(encoding="utf-8") != anterior or sha256_arquivo(leitura) != leitura_sha:
+                raise ValueError("Leitura ou ficha alterada durante a geração.")
+            if comparar and vinculo:
+                raise ValueError("A comparação exige destinos sem vínculo no índice.")
+            if vinculo:
+                obra, pai, rato_id = vinculo
+                corpo_leitura = extrair_frontmatter(leitura.read_text(encoding="utf-8"))[1]
+                with closing(conectar_sqlite(db, criar_diretorio=False)) as conn:
+                    _publicar_derivado(conn, ficha, dict(obra_id=obra, titulo=meta["titulo"]), novo,
+                                       "ficha", pai, rato_id, estado_pai_esperado=hash_texto_sqlite(corpo_leitura))
+            else:
+                _publicar_sem_indexacao(ficha, novo, {})
+        resultado["etapas_concluidas"].append("relacional")
+        print(f"Leitura relacional registrada em {ficha}")
+        return dict(resultado, status="ok", estado_integridade="concluido", etapas_pendentes=[])
+    except Exception as erro:
+        return dict(resultado, status="INCOMPLETO: leitura relacional", causa=str(erro),
+                    estado_integridade="incompleto", etapas_pendentes=["relacional"])
+
+
 def processar_documento(caminho: Path, pasta_saida: Path, pasta_leituras: Path,
                          modelo: str,
                          modelo_consolidacao: str = "",
                          provedor_ficha: str = "ollama",
-                         pasta_embeddings: Path | None = None,
-                         modelo_embedding: str = "",
-                         provedor_embedding: str = "ollama",
-                         gerar_embeddings: bool = True,
                          sqlite_busca_path: Path | None = None,
                          indexar_sqlite: bool = True,
                          modo: str = "completo",
@@ -3005,8 +1940,36 @@ def processar_documento(caminho: Path, pasta_saida: Path, pasta_leituras: Path,
                          formato_saida: str = "markdown",
                          orcamentos_locais: tuple[int, ...] = ORCAMENTOS_SINTESE_OLLAMA_JSON,
                          retomar_markdown: bool = False,
-                         ctx_execucao: ContextoExecucao | None = None) -> dict:
+                         ctx_execucao: ContextoExecucao | None = None,
+                         etapa_retomada_openai: str | None = None,
+                         orcamento_retomada_openai: int | None = None,
+                         limite_contexto_consolidacao: int | None = None,
+                         contexto_leitura_ollama: int = 8192,
+                         orcamento_leitura_ollama: int = ORCAMENTO_LEITURA,
+                         ficha_generativa_legada: bool = False,
+                         relacional: bool = False, provedor_relacional: str = "ollama",
+                         somente_relacional: bool = False, comparar: bool = False,
+                         sintese_imanente: bool = False, reusar_comparacao: str | None = None) -> dict:
     """Processa um único .md e salva leitura bruta + ficha. Retorna status."""
+    if modo == "indexar":  # Alias histórico para a leitura bruta.
+        modo = "leitura"
+    if comparar:
+        validar_destinos_comparacao(pasta_leituras, pasta_saida)
+        if modo != "completo" or forcar:
+            raise ValueError("Comparação exige modo completo sem --forcar.")
+        indexar_sqlite = False
+    if somente_relacional:
+        if forcar:
+            raise ValueError("A atualização relacional não admite reprocessamento forçado.")
+        relacional = True
+    if relacional:
+        if modo != "completo" or (not indexar_sqlite and not comparar) or sqlite_busca_path is None:
+            raise ValueError("A leitura relacional exige modo completo e índice documental.")
+        if provedor_relacional not in ("openai", "ollama"):
+            raise ValueError("Provedor relacional inválido.")
+        modelo_relacional = MODELO_OLLAMA_PADRAO if provedor_relacional == "ollama" else MODELO_TERRA
+        if provedor_ficha == provedor_relacional and modelo_consolidacao:
+            modelo_relacional = modelo_consolidacao
     pasta_saida.mkdir(parents=True, exist_ok=True)
     pasta_leituras.mkdir(parents=True, exist_ok=True)
     saida_path = pasta_saida / f"FICHA_{caminho.stem}.md"
@@ -3014,14 +1977,7 @@ def processar_documento(caminho: Path, pasta_saida: Path, pasta_leituras: Path,
     if retomar_markdown and (formato_saida != "json" or modo != "fichar"):
         raise ValueError("A ponte histórica exige JSON em modo fichar")
 
-    destino_embeddings = (
-        pasta_embeddings / f"{caminho.stem}.jsonl"
-        if modo != "fichar" and gerar_embeddings and modelo_embedding and pasta_embeddings is not None
-        else None
-    )
     destinos = [leitura_path, saida_path]
-    if destino_embeddings is not None:
-        destinos.append(destino_embeddings)
     # A trava cobre o preflight e a publicação. Ordenar os destinos
     # evita inversão de locks em execuções com sobreposição parcial.
     locks = set()
@@ -3034,10 +1990,18 @@ def processar_documento(caminho: Path, pasta_saida: Path, pasta_leituras: Path,
             trancas.enter_context(bloquear_arquivo(lock))
         formato_saida, modo, forcar, retorno_preflight = _verificar_preflight_documento(
             caminho, leitura_path, saida_path, pasta_leituras, modo, formato_saida, forcar,
-            destino_embeddings=destino_embeddings,
         )
         if retorno_preflight is not None:
+            if relacional and status_pulado(retorno_preflight["status"]):
+                return _completar_relacoes(caminho, leitura_path, saida_path, sqlite_busca_path,
+                                            provedor_relacional, modelo_relacional,
+                                            ContextoDocumento(arquivo=caminho.name, execucao=ctx_execucao), comparar=comparar)
             return retorno_preflight
+        if somente_relacional:
+            return dict(arquivo=caminho.name, status="INCOMPLETO: leitura relacional",
+                        estado_integridade="incompleto", etapas_concluidas=[],
+                        etapas_pendentes=["relacional"], indexada=False,
+                        causa="É preciso ter leitura bruta e ficha imanente atuais. Use Retomar ou Imanente.")
 
         ctx_doc = ContextoDocumento(arquivo=caminho.name, execucao=ctx_execucao)
         try:
@@ -3047,12 +2011,16 @@ def processar_documento(caminho: Path, pasta_saida: Path, pasta_leituras: Path,
                 modelo_consolidacao=modelo_consolidacao,
                 provedor_leitura=provedor_leitura,
                 provedor_ficha=provedor_ficha,
-                modelo_embedding=modelo_embedding,
-                provedor_embedding=provedor_embedding,
-                gerar_embeddings=gerar_embeddings,
                 reutilizar_orcamentos_openai=reutilizar_orcamentos_openai,
                 ctx_doc=ctx_doc,
             )
+
+            registrar = modo != "fichar" and indexar_sqlite and sqlite_busca_path is not None
+            if indexar_sqlite and sqlite_busca_path is not None:
+                fonte = _fonte_catalogada(doc, sqlite_busca_path)
+                for campo in ("documento_id", "obra_id", "rato_id", "doc_uid"):
+                    if campo in fonte:
+                        doc[campo] = fonte[campo]
 
             estruturado = formato_saida == "json"
             registros = None
@@ -3061,8 +2029,28 @@ def processar_documento(caminho: Path, pasta_saida: Path, pasta_leituras: Path,
                 from registros_roer import RegistrosRoer
 
                 registros = RegistrosRoer(pasta_leituras.parent / "geracoes-canonicas", caminho)
+                if reusar_comparacao:
+                    if not comparar or not sintese_imanente or not re.fullmatch(r"biblioteca|\d{8}-\d{6}-\d{6}", reusar_comparacao):
+                        raise ValueError("Origem de comparação inválida.")
+                    origem = (Path("fichas") if reusar_comparacao == "biblioteca"
+                              else Path(".rato/comparacoes") / reusar_comparacao)
+                    pasta = RegistrosRoer(origem / "geracoes-canonicas", caminho).pasta
+                    if pasta.resolve() != Path.cwd() / pasta or pasta.resolve() == registros.pasta.resolve():
+                        raise ValueError("Use uma comparação de origem independente e sem links.")
+                    registros.leituras_externas = pasta
+                    somente_cache_leituras = True
+                    doc["comparacao_origem"] = reusar_comparacao
+                    print(f"Leituras exclusivas do cache de {reusar_comparacao}")
+                registros.etapa_retomada = etapa_retomada_openai
+                registros.orcamento_retomada = orcamento_retomada_openai
                 deps_fluxo = _dependencias_fluxo_estruturado()
 
+            if sintese_imanente:
+                from sintese_imanente import recuperar
+                if not estruturado or sqlite_busca_path is None or modo == "leitura":
+                    raise ValueError("A síntese imanente exige leitura estruturada e o índice do Arrumar.")
+                partes = quebrar_em_chunks(doc["corpo"], chunk_palavras, chunk_sobreposicao)
+                doc["plano_interno"] = recuperar(doc, partes, sqlite_busca_path)
             chunks, chunk_words, leituras, _, registros_leitura, leitura_conteudo, retorno_leitura = _executar_fase_leitura(
                 doc, caminho, leitura_path, titulo_prompt, nome_cache,
                 estruturado=estruturado,
@@ -3077,6 +2065,12 @@ def processar_documento(caminho: Path, pasta_saida: Path, pasta_leituras: Path,
                 provedor_ficha=provedor_ficha,
                 modelo=modelo,
                 orcamento_leitura_openai=orcamento_leitura_openai,
+                contexto_leitura_ollama=contexto_leitura_ollama,
+                orcamento_leitura_ollama=orcamento_leitura_ollama,
+                leitura_experimental=(chunk_palavras != CHUNK_MAX_WORDS or
+                                      chunk_sobreposicao != CHUNK_OVERLAP or
+                                      contexto_leitura_ollama != 8192 or
+                                      orcamento_leitura_ollama != ORCAMENTO_LEITURA),
                 think_leitura=think_leitura,
                 registros=registros,
                 deps_fluxo=deps_fluxo,
@@ -3093,36 +2087,23 @@ def processar_documento(caminho: Path, pasta_saida: Path, pasta_leituras: Path,
                         "etapas_concluidas": ["leitura"], "etapas_pendentes": ["revisar leitura truncada"],
                         "causa": "limite de geração atingido ou resposta truncada", "indexada": False}
 
-            from inventario_documental import preservar_inventario
+            if modo != "fichar":
+                validar_leitura_bruta(leitura_conteudo, caminho, registros_leitura if estruturado else None)
 
-            indexar = modo != "fichar" and indexar_sqlite and sqlite_busca_path is not None
-            if not indexar and modo != "fichar":
+            if not registrar and modo != "fichar":
                 _registrar_integridade(caminho, pasta_leituras, "incompleto", eventos_leitura)
                 _publicar_sem_indexacao(leitura_path, leitura_conteudo, {})
-            if not indexar and (not estruturado or modo != "fichar"):
-                preservar_inventario(
-                    leitura_path, caminho, pasta_leituras.parent / "inventarios-documentais",
-                    registros=registros_leitura if estruturado else None,
-                )
 
-            if modo == "indexar":
-                if indexar:
+            if modo == "leitura":
+                if registrar:
                     _registrar_integridade(caminho, pasta_leituras, "incompleto", eventos_leitura)
-                    proveniencia = _publicar_derivados_indexados(
-                        doc, chunks, leitura_path, leitura_conteudo, saida_path, None, sqlite_busca_path, ctx_doc,
+                    _publicar_derivados(
+                        doc, leitura_path, leitura_conteudo, saida_path, None, sqlite_busca_path, ctx_doc,
                     )
-                    preservar_inventario(leitura_path, caminho, pasta_leituras.parent / "inventarios-documentais",
-                                         registros=registros_leitura if estruturado else None)
-                else:
-                    proveniencia = {}
-                if gerar_embeddings and modelo_embedding and pasta_embeddings is not None:
-                    doc_embedding = {k: v for k, v in doc.items() if k not in _CAMPOS_PROVENIENCIA}
-                    gerar_embeddings_documento(doc_embedding | proveniencia, leituras, pasta_embeddings,
-                                               modelo_embedding, provedor_embedding, ctx_doc=ctx_doc)
                 _registrar_integridade(caminho, pasta_leituras, "concluido", eventos_leitura)
                 return {"arquivo": caminho.name, "status": "ok", "chunks": len(leituras),
                         "estado_integridade": "concluido", "etapas_concluidas": ["leitura"],
-                        "etapas_pendentes": [], "indexada": bool(indexar_sqlite or gerar_embeddings)}
+                        "etapas_pendentes": [], "indexada": registrar}
 
             conteudo = _executar_fase_ficha(
                 doc, titulo_prompt, leituras, registros_leitura, nome_cache, chunk_words,
@@ -3130,8 +2111,6 @@ def processar_documento(caminho: Path, pasta_saida: Path, pasta_leituras: Path,
                 provedor_ficha=provedor_ficha,
                 modelo=modelo,
                 modelo_consolidacao=modelo_consolidacao,
-                modelo_embedding=modelo_embedding,
-                gerar_embeddings=gerar_embeddings,
                 orcamentos_openai=orcamentos_openai,
                 orcamentos_locais=orcamentos_locais,
                 orcamento_ficha_openai=orcamento_ficha_openai,
@@ -3144,8 +2123,12 @@ def processar_documento(caminho: Path, pasta_saida: Path, pasta_leituras: Path,
                 registros=registros,
                 deps_fluxo=deps_fluxo,
                 ctx_doc=ctx_doc,
+                limite_contexto_consolidacao=limite_contexto_consolidacao,
+                ficha_generativa_legada=ficha_generativa_legada,
             )
 
+            if sintese_imanente and sha256_arquivo(caminho) != doc["sintese_interna"]["fonte_sha256"]:
+                raise ValueError("Original alterado durante a síntese imanente.")
             eventos = _eventos_documento(ctx_doc)
             estado = "requer_revisao" if any(m.get("aviso") for m in eventos) else "concluido"
             if estado == "requer_revisao":
@@ -3157,32 +2140,29 @@ def processar_documento(caminho: Path, pasta_saida: Path, pasta_leituras: Path,
                     pendentes = ["revisar ficha"]
                 else:
                     pendentes = ["revisar a etapa truncada"]
-                return {"arquivo": caminho.name, "status": "INCOMPLETO: saída truncada; revisar antes de indexar",
+                return {"arquivo": caminho.name, "status": "INCOMPLETO: saída truncada; revisar antes de publicar",
                         "chunks": len(leituras), "estado_integridade": estado,
                         "etapas_concluidas": ["leitura", "ficha"], "etapas_pendentes": pendentes,
                         "causa": "limite de geração atingido ou resposta truncada", "indexada": False}
 
             _registrar_integridade(caminho, pasta_leituras, "incompleto", eventos)
-            if indexar:
-                proveniencia = _publicar_derivados_indexados(
-                    doc, chunks, leitura_path, leitura_conteudo, saida_path, conteudo, sqlite_busca_path, ctx_doc,
+            if registrar:
+                _publicar_derivados(
+                    doc, leitura_path, leitura_conteudo, saida_path, conteudo, sqlite_busca_path, ctx_doc,
                 )
-                preservar_inventario(leitura_path, caminho, pasta_leituras.parent / "inventarios-documentais",
-                                     registros=registros_leitura if estruturado else None)
             else:
                 proveniencia = (_proveniencia_fichar(sqlite_busca_path, caminho, leitura_path, doc["corpo"], leituras)
                                 if modo == "fichar" else {})
                 _publicar_sem_indexacao(saida_path, conteudo, proveniencia)
-            if modo == "completo" and gerar_embeddings and modelo_embedding and pasta_embeddings is not None:
-                doc_embedding = {k: v for k, v in doc.items() if k not in _CAMPOS_PROVENIENCIA}
-                gerar_embeddings_documento(doc_embedding | proveniencia, leituras, pasta_embeddings,
-                                           modelo_embedding, provedor_embedding, ctx_doc=ctx_doc)
-
             _registrar_integridade(caminho, pasta_leituras, estado, eventos)
+            if relacional:
+                resultado = _completar_relacoes(caminho, leitura_path, saida_path, sqlite_busca_path,
+                                                 provedor_relacional, modelo_relacional, ctx_doc, comparar=comparar)
+                return dict(resultado, chunks=len(leituras))
             return {"arquivo": caminho.name, "status": "ok", "chunks": len(leituras),
                     "estado_integridade": estado,
                     "etapas_concluidas": ["leitura", "ficha"], "etapas_pendentes": [],
-                    "indexada": bool(modo == "completo" and (indexar_sqlite or gerar_embeddings))}
+                    "indexada": registrar}
 
         except Exception as e:
             return _registrar_diagnostico_falha_documento(caminho, pasta_leituras, e, ctx_doc)
@@ -3202,476 +2182,13 @@ def _registrar_integridade(caminho: Path, pasta_leituras: Path, estado: str, eve
                  json.dumps(diagnostico, ensure_ascii=False, indent=2))
 
 
-def verificar_ollama(modelo: str):
-    """Verifica se o Ollama está rodando e o modelo disponível."""
-    try:
-        r = requests.get("http://localhost:11434/api/tags", timeout=5)
-        modelos = [m["name"] for m in r.json().get("models", [])]
-        if not any(modelo in m for m in modelos):
-            print(f"⚠️  Modelo '{modelo}' não encontrado. Modelos disponíveis: {modelos}")
-            print(f"   Execute: ollama pull {modelo}")
-            return False
-        return True
-    except requests.ConnectionError:
-        print("❌ Ollama não está rodando. Execute: ollama serve")
-        return False
-
-
-def status_ok(status: str) -> bool:
-    return status.startswith("ok")
-
-
-def status_pulado(status: str) -> bool:
-    return "pulado" in status
-
-
-def resumo_lote(resultados: list[dict]) -> dict:
-    resumo = {"concluidos": [], "incompletos": [], "revisao": [], "pulados": [], "problemas": []}
-    for resultado in resultados:
-        arquivo = resultado.get("arquivo", "documento")
-        estado = resultado.get("estado_integridade")
-        if status_pulado(resultado.get("status", "")) or estado == "pulado":
-            resumo["pulados"].append(arquivo)
-        elif estado == "requer_revisao":
-            resumo["revisao"].append(arquivo)
-            resumo["problemas"].append((arquivo, resultado.get("causa") or resultado.get("status", "requer revisão")))
-        elif estado == "incompleto" or not status_ok(resultado.get("status", "")):
-            resumo["incompletos"].append(arquivo)
-            resumo["problemas"].append((arquivo, resultado.get("causa") or resultado.get("status", "incompleto")))
-        else:
-            resumo["concluidos"].append(arquivo)
-    return resumo
-
-
-def imprimir_resumo_lote(resultados: list[dict]) -> None:
-    resumo = resumo_lote(resultados)
-    print("\nResumo do lote:")
-    print(f"  concluídos: {len(resumo['concluidos'])} | incompletos: {len(resumo['incompletos'])} | "
-          f"requerem revisão: {len(resumo['revisao'])} | pulados: {len(resumo['pulados'])}")
-    if resumo["problemas"]:
-        print("  Documentos com problemas:")
-        for arquivo, causa in resumo["problemas"]:
-            print(f"    • {arquivo}: {causa}")
-        print("  Retomada: repita o mesmo comando; as etapas válidas do cache serão reaproveitadas.")
-
-
 def main():
-    inicio_execucao = time.perf_counter()
-    aplicar_idioma_cli()
-    parser = argparse.ArgumentParser(description=t("roer.cli.desc"))
-    parser.add_argument("--pasta",    default=str(TEXTOS_ENTRADA_PADRAO), help=t("roer.cli.pasta"))
-    parser.add_argument("--saida", help=t("roer.cli.saida"))
-    parser.add_argument("--backfill-jsonl", type=Path, help=t("roer.cli.backfill_jsonl"))
-    parser.add_argument("--backfill-limite", type=int, default=5, help=t("roer.cli.backfill_lim"))
-    parser.add_argument("--backfill-lote", type=int, default=5, help=t("roer.cli.backfill_lote"))
-    parser.add_argument("--backfill-dimensoes", type=int, help=t("roer.cli.backfill_dim"))
-    parser.add_argument("--leituras", default="fichas/leituras-brutas", help=t("roer.cli.leituras"))
-    parser.add_argument("--modelo",   default=MODELO_OLLAMA_PADRAO, help=t("roer.cli.modelo"))
-    parser.add_argument("--provedor-leitura", choices=("ollama", "openai"), default="ollama", help=t("roer.cli.prov_leitura"))
-    parser.add_argument("--modelo-openai", default="gpt-6.1-terra", help=t("roer.cli.mod_openai"))
-    parser.add_argument("--env-file", default=str(ENV_FILE_PADRAO), help=t("roer.cli.env_file"))
-    parser.add_argument("--provedor-ficha", choices=("ollama", "openai"), default="ollama", help=t("roer.cli.prov_ficha"))
-    parser.add_argument("--modelo-ficha-openai", default="gpt-6.1-terra", help=t("roer.cli.mod_ficha_openai"))
-    parser.add_argument("--modelo-consolidacao", default=MODELO_OLLAMA_PADRAO, help=t("roer.cli.mod_cons"))
-    parser.add_argument("--modelo-embedding", default=MODELO_EMBEDDING_PADRAO, help=t("roer.cli.mod_emb"))
-    parser.add_argument("--provedor-embedding", choices=("ollama", "openai"), default="ollama", help=t("roer.cli.prov_emb"))
-    parser.add_argument("--embeddings", default=str(EMBEDDINGS_DIR_PADRAO), help=t("roer.cli.embeddings"))
-    parser.add_argument("--sqlite", default=str(SQLITE_BUSCA_PADRAO), help=t("roer.cli.sqlite"))
-    parser.add_argument("--chunk-palavras", type=int, default=CHUNK_MAX_WORDS, help=t("roer.cli.chunk_palavras"))
-    parser.add_argument("--chunk-sobreposicao", type=int, default=CHUNK_OVERLAP, help=t("roer.cli.chunk_sobrep"))
-    parser.add_argument("--sem-embeddings", action="store_true", help=t("roer.cli.sem_emb"))
-    parser.add_argument("--sem-sqlite", action="store_true", help=t("roer.cli.sem_sqlite"))
-    parser.add_argument("--modo", choices=("completo", "indexar", "fichar"), default="completo", help=t("roer.cli.modo"))
-    parser.add_argument("--workers",  type=int, default=1,  help=t("roer.cli.workers"))
-    parser.add_argument("--forcar",   action="store_true",  help=t("roer.cli.forcar"))
-    parser.add_argument("--limite",   type=int, default=0,  help=t("roer.cli.limite"))
-    parser.add_argument("--arquivo",  default="",           help=t("roer.cli.arquivo"))
-    parser.add_argument("--recursivo", action="store_true", help=t("roer.cli.recursivo"))
-    parser.add_argument("--dry-run", action="store_true", help=t("roer.cli.dry_run"))
-    parser.add_argument(
-        "--integridade",
-        nargs="+",
-        choices=sorted(STATUS_INTEGRIDADE_VALIDOS),
-        default=[],
-        help=t("roer.cli.integridade"),
+    return executar_cli(
+        criar_contexto=ContextoExecucao,
+        criar_monitor=MonitorRecursos,
+        verificar_ollama=verificar_ollama,
+        processar_documento=processar_documento,
     )
-    parser.add_argument("--orcamento-sintese-openai", nargs="+", type=int,
-                        metavar="TOKENS", help=t("roer.cli.orc_sint_openai"))
-    parser.add_argument("--retomar-sintese-openai-na-rodada", type=int, default=1,
-                        metavar="RODADA", help=t("roer.cli.retomar_rodada", orc=ORCAMENTO_SINTESE))
-    parser.add_argument("--orcamento-ficha-openai", type=int,
-                        metavar="TOKENS", help=t("roer.cli.orc_ficha_openai"))
-    parser.add_argument("--retomar-apenas-ficha-final", action="store_true",
-                        help=t("roer.cli.retomar_ficha"))
-    parser.add_argument("--orcamento-leitura-openai", type=int, default=ORCAMENTO_LEITURA,
-                        metavar="TOKENS", help=t("roer.cli.orc_leitura_openai"))
-    parser.add_argument("--reutilizar-orcamentos-openai", action="store_true",
-                        help=t("roer.cli.reutilizar_orc"))
-    for etapa in ("leitura", "sintese", "ficha"):
-        parser.add_argument(f"--think-{etapa}-ollama", choices=("padrao", "on", "off"),
-                            help=t("roer.cli.think", etapa=etapa))
-    parser.add_argument("--temperatura-ficha-ollama", type=float)
-    parser.add_argument("--somente-cache-leituras", action="store_true",
-                        help=t("roer.cli.somente_cache"))
-    parser.add_argument("--formato-geracao", choices=("auto", "json", "markdown"), default="auto",
-                        help=t("roer.cli.formato"))
-    parser.add_argument("--retomar-markdown-para-json", action="store_true",
-                        help=t("roer.cli.retomar_md_json"))
-    parser.add_argument("--orcamento-sintese-ollama", type=int, nargs="+", metavar="TOKENS",
-                        help=t("roer.cli.orc_sint_ollama"))
-    parser.add_argument("--logs", type=Path, default=SCRIPT_DIR.parent / "logs")
-    adicionar_argumento_idioma(parser)
-    args = parser.parse_args()
-    if args.retomar_markdown_para_json:
-        if args.modo != "fichar" or not args.arquivo or args.formato_geracao == "markdown":
-            parser.error(t("roer.err.retomar_md_json"))
-        args.formato_geracao = "json"
-    terra = args.provedor_ficha == "openai" and args.modelo_ficha_openai == MODELO_TERRA
-    if args.orcamento_sintese_openai is None:
-        args.orcamento_sintese_openai = ORCAMENTOS_SINTESE_TERRA if terra else (ORCAMENTO_SINTESE,)
-    if args.orcamento_ficha_openai is None:
-        args.orcamento_ficha_openai = ORCAMENTO_FICHA_TERRA if terra else ORCAMENTO_FICHA
-    orcamentos_locais = tuple(args.orcamento_sintese_ollama or ORCAMENTOS_SINTESE_OLLAMA_JSON)
-    if any(limite <= 0 for limite in orcamentos_locais):
-        parser.error(t("roer.err.orc_local"))
-    pensar = {"padrao": None, "on": True, "off": False}
-    if args.temperatura_ficha_ollama is not None and not 0 <= args.temperatura_ficha_ollama <= 2:
-        parser.error(t("roer.err.temp"))
-    if args.think_leitura_ollama not in (None, "padrao") and args.provedor_leitura != "ollama":
-        parser.error(t("roer.err.think_leitura"))
-    if args.provedor_ficha != "ollama" and (
-        args.think_sintese_ollama not in (None, "padrao")
-        or args.think_ficha_ollama not in (None, "padrao")
-        or args.temperatura_ficha_ollama not in (None, 0.5)
-    ):
-        parser.error(t("roer.err.params_ollama"))
-    leitura_nova = args.provedor_leitura == "ollama" and args.modelo == MODELO_OLLAMA_PADRAO
-    consolidacao_nova = (args.provedor_ficha == "ollama"
-                         and (args.modelo_consolidacao or args.modelo) == MODELO_OLLAMA_PADRAO)
-    args.think_leitura_ollama = args.think_leitura_ollama or ("off" if leitura_nova else "padrao")
-    args.think_sintese_ollama = args.think_sintese_ollama or ("off" if consolidacao_nova else "padrao")
-    args.think_ficha_ollama = args.think_ficha_ollama or ("off" if consolidacao_nova else "padrao")
-    if args.temperatura_ficha_ollama is None:
-        args.temperatura_ficha_ollama = TEMPERATURA_OLLAMA_PADRAO if consolidacao_nova else 0.5
-    if args.orcamento_leitura_openai <= 0:
-        parser.error(t("roer.err.orc_leitura"))
-    if args.orcamento_ficha_openai <= 0:
-        parser.error(t("roer.err.orc_ficha"))
-    if args.retomar_apenas_ficha_final and (not args.arquivo or args.modo != "completo"):
-        parser.error(t("roer.err.retomar_ficha"))
-    if any(n <= 0 for n in args.orcamento_sintese_openai):
-        parser.error(t("roer.err.orc_sint"))
-    if not 1 <= args.retomar_sintese_openai_na_rodada <= MAX_RODADAS_SINTESE:
-        parser.error(t("roer.err.rodada_intervalo"))
-    if args.retomar_sintese_openai_na_rodada > 1 and (
-        args.provedor_ficha != "openai" or not args.arquivo or args.modo == "indexar"
-    ):
-        parser.error(t("roer.err.rodada_openai"))
-
-    carregar_env_local(Path(args.env_file))
-    ctx_exec = ContextoExecucao(log_eventos_uso=args.logs / "uso-openai-eventos.jsonl")
-
-    if args.backfill_jsonl:
-        from embeddings_store import backfill
-        if not args.backfill_dimensoes:
-            parser.error(t("roer.err.backfill_dim"))
-        try:
-            resultado = backfill(
-                args.backfill_jsonl, args.provedor_embedding, args.modelo_embedding,
-                args.backfill_dimensoes,
-                lambda textos, provedor, modelo: chamar_embeddings(
-                    textos, provedor, modelo, ctx_execucao=ctx_exec,
-                ),
-                limite=args.backfill_limite, lote=args.backfill_lote, dry_run=args.dry_run,
-            )
-        except (OSError, ValueError, RuntimeError) as exc:
-            parser.exit(1, f"Backfill interrompido: {exc}\nLotes anteriores permanecem gravados; repita para retomar.\n")
-        print(json.dumps(resultado, ensure_ascii=False))
-        return int(bool(ctx_exec.falhas_registro_uso))
-    if not args.saida:
-        parser.error("--saida e obrigatorio fora do backfill")
-
-    pasta_entrada = Path(args.pasta)
-    if not pasta_entrada.is_dir():
-        parser.error(f"Pasta de entrada não encontrada: {pasta_entrada}")
-    pasta_saida   = Path(args.saida)
-    pasta_leituras = Path(args.leituras)
-    pasta_embeddings = Path(args.embeddings) / args.provedor_embedding / args.modelo_embedding
-    sqlite_busca_path = Path(args.sqlite)
-    pasta_saida.mkdir(parents=True, exist_ok=True)
-    pasta_leituras.mkdir(parents=True, exist_ok=True)
-    if not args.sem_embeddings:
-        pasta_embeddings.mkdir(parents=True, exist_ok=True)
-
-    # Seleção de arquivos antes das verificações para permitir prévia sem acionar modelos.
-    if args.arquivo:
-        nome = args.arquivo if args.arquivo.endswith(".md") else f"{args.arquivo}.md"
-        alvo = pasta_entrada / nome
-        if not alvo.is_file():
-            parser.error(f"Arquivo não encontrado: {alvo}")
-        arquivos = [alvo]
-        arquivos = filtrar_por_integridade(arquivos, args.integridade)
-        if not arquivos:
-            print("Nenhum arquivo corresponde ao filtro de integridade informado.")
-            return
-    else:
-        arquivos = listar_markdowns_para_roer(pasta_entrada, recursivo=args.recursivo)
-        arquivos = filtrar_por_integridade(arquivos, args.integridade)
-        if not arquivos:
-            print(f"Nenhum .md encontrado em {pasta_entrada}")
-            return
-        if args.limite:
-            arquivos = arquivos[:args.limite]
-
-    por_stem = {}
-    for caminho in arquivos:
-        # Os destinos são compartilhados pelo lote, inclusive em volumes que ignoram caixa.
-        por_stem.setdefault(unicodedata.normalize("NFC", caminho.stem).casefold(), []).append(caminho)
-    colisoes = [", ".join(map(str, grupo)) for grupo in por_stem.values() if len(grupo) > 1]
-    if colisoes:
-        parser.error("documentos com o mesmo nome de saída: " + "; ".join(colisoes))
-
-    if args.dry_run:
-        print(f"\n📚 {len(arquivos)} arquivo(s) selecionado(s)")
-        if args.integridade:
-            print(f"🩺 Integridade: {', '.join(args.integridade)}")
-        if args.recursivo:
-            print("📁 Busca de Markdown: recursiva")
-        print("\nArquivos:")
-        for caminho in arquivos:
-            try:
-                exibicao = caminho.relative_to(pasta_entrada)
-            except ValueError:
-                exibicao = caminho
-            print(f"  - {exibicao}")
-        return
-
-    # Verificação inicial
-    modelo_leitura = args.modelo_openai if args.provedor_leitura == "openai" else args.modelo
-    modelo_ficha = args.modelo_ficha_openai if args.provedor_ficha == "openai" else (args.modelo_consolidacao or args.modelo)
-    formato = args.formato_geracao
-    if formato == "auto":
-        aprovados = {"ollama": MODELO_OLLAMA_PADRAO, "openai": MODELO_TERRA}
-        if (modelo_leitura != aprovados[args.provedor_leitura]
-                or (args.modo != "indexar" and modelo_ficha != aprovados[args.provedor_ficha])):
-            formato = "markdown"
-    if (args.modo in {"completo", "indexar"} and args.provedor_leitura == "ollama"
-            and not args.somente_cache_leituras and not verificar_ollama(args.modelo)):
-        return 2
-    if args.modo in {"completo", "indexar"} and args.provedor_leitura == "openai" and not os.environ.get("OPENAI_API_KEY"):
-        print("❌ OPENAI_API_KEY não configurada. Defina no ambiente ou em --env-file.")
-        return 2
-    if args.modo in {"completo", "indexar"} and not args.sem_embeddings and args.provedor_embedding == "ollama" and not verificar_ollama(args.modelo_embedding):
-        return 2
-    if args.modo in {"completo", "indexar"} and not args.sem_embeddings and args.provedor_embedding == "openai" and not os.environ.get("OPENAI_API_KEY"):
-        print("❌ OPENAI_API_KEY não configurada. Defina no ambiente ou em --env-file.")
-        return 2
-    if args.modo in {"completo", "fichar"} and args.provedor_ficha == "ollama" and modelo_ficha and not verificar_ollama(modelo_ficha):
-        return 2
-    if args.modo in {"completo", "fichar"} and args.provedor_ficha == "openai" and not os.environ.get("OPENAI_API_KEY"):
-        print("❌ OPENAI_API_KEY não configurada. Defina no ambiente ou em --env-file.")
-        return 2
-
-    print(f"\n📚 {len(arquivos)} arquivo(s) encontrado(s)")
-    modelo_embedding = "desativado" if args.sem_embeddings or args.modo == "fichar" else f"{args.provedor_embedding}:{args.modelo_embedding}"
-    print(
-        f"🤖 Leitura: {args.provedor_leitura}:{modelo_leitura} | Embeddings: {modelo_embedding} | "
-        f"Ficha: {args.provedor_ficha}:{modelo_ficha} | Workers: {args.workers}"
-    )
-    print(f"🧩 Chunk max words: {args.chunk_palavras} | Chunk overlap: {args.chunk_sobreposicao}")
-    print("🧠 Pipeline mínimo: leituras-brutas → ficha final")
-    print(f"⚙️  Modo: {args.modo}")
-    if args.integridade:
-        print(f"🩺 Integridade: {', '.join(args.integridade)}")
-    if args.recursivo:
-        print("📁 Busca de Markdown: recursiva")
-    print(f"📝 Leituras: {pasta_leituras} | Fichas: {pasta_saida}\n")
-    if not args.sem_embeddings and args.modo != "fichar":
-        print(f"🧭 Embeddings: {pasta_embeddings}\n")
-    if not args.sem_sqlite and args.modo != "fichar":
-        print(f"🔎 Busca textual SQLite: {sqlite_busca_path}\n")
-    print("🧠 Memória conceitual: desativada no roer.py\n")
-
-    resultados = []
-    monitor_exec = None
-    usa_ollama = args.provedor_leitura == "ollama" or args.provedor_ficha == "ollama"
-    if usa_ollama:
-        try:
-            monitor_exec = MonitorRecursos().start()
-        except (RuntimeError, OSError):
-            monitor_exec = None
-    ctx_exec.monitor = monitor_exec
-
-    # Workers > 1 só faz sentido se tiveres GPU ou muita RAM
-    if args.workers == 1:
-        for arq in tqdm(arquivos, desc="Processando", unit="doc"):
-            r = processar_documento(
-                arq,
-                pasta_saida,
-                pasta_leituras,
-                modelo_leitura,
-                modelo_ficha,
-                args.provedor_ficha,
-                pasta_embeddings,
-                args.modelo_embedding,
-                args.provedor_embedding,
-                not args.sem_embeddings,
-                sqlite_busca_path,
-                not args.sem_sqlite,
-                args.modo,
-                args.forcar,
-                args.chunk_palavras,
-                args.chunk_sobreposicao,
-                args.provedor_leitura,
-                tuple(args.orcamento_sintese_openai),
-                args.retomar_sintese_openai_na_rodada,
-                args.retomar_apenas_ficha_final,
-                args.orcamento_ficha_openai,
-                args.orcamento_leitura_openai,
-                args.reutilizar_orcamentos_openai,
-                pensar[args.think_leitura_ollama],
-                pensar[args.think_sintese_ollama],
-                pensar[args.think_ficha_ollama],
-                args.temperatura_ficha_ollama,
-                args.somente_cache_leituras,
-                formato, orcamentos_locais, args.retomar_markdown_para_json,
-                ctx_execucao=ctx_exec,
-            )
-            resultados.append(r)
-            status = "✅" if status_ok(r["status"]) else ("⏭️" if status_pulado(r["status"]) else "❌")
-            tqdm.write(f"  {status} {r['arquivo']} — {r['status']}")
-            imprimir_resultado_documento(r)
-    else:
-        with ThreadPoolExecutor(max_workers=args.workers) as pool:
-            futuros = {
-                pool.submit(
-                    processar_documento,
-                    arq,
-                    pasta_saida,
-                    pasta_leituras,
-                    modelo_leitura,
-                    modelo_ficha,
-                    args.provedor_ficha,
-                    pasta_embeddings,
-                    args.modelo_embedding,
-                    args.provedor_embedding,
-                    not args.sem_embeddings,
-                    sqlite_busca_path,
-                    not args.sem_sqlite,
-                    args.modo,
-                    args.forcar,
-                    args.chunk_palavras,
-                    args.chunk_sobreposicao,
-                    args.provedor_leitura,
-                    tuple(args.orcamento_sintese_openai),
-                    args.retomar_sintese_openai_na_rodada,
-                    args.retomar_apenas_ficha_final,
-                    args.orcamento_ficha_openai,
-                    args.orcamento_leitura_openai,
-                    args.reutilizar_orcamentos_openai,
-                    pensar[args.think_leitura_ollama],
-                    pensar[args.think_sintese_ollama],
-                    pensar[args.think_ficha_ollama],
-                    args.temperatura_ficha_ollama,
-                    args.somente_cache_leituras,
-                    formato, orcamentos_locais, args.retomar_markdown_para_json,
-                    ctx_execucao=ctx_exec,
-                ): arq
-                for arq in arquivos
-            }
-            for fut in tqdm(as_completed(futuros), total=len(futuros), desc="Processando"):
-                r = fut.result()
-                resultados.append(r)
-                status = "✅" if status_ok(r["status"]) else ("⏭️" if status_pulado(r["status"]) else "❌")
-                tqdm.write(f"  {status} {r['arquivo']} — {r['status']}")
-                imprimir_resultado_documento(r)
-
-    metricas_recursos = ctx_exec.monitor.close() if ctx_exec.monitor else None
-    ctx_exec.monitor = None
-
-    # Relatório final
-    resumo = resumo_lote(resultados)
-    ok = len(resumo["concluidos"])
-    pulados = len(resumo["pulados"])
-    revisao = len(resumo["revisao"])
-    incompletos = len(resumo["incompletos"])
-    erros = revisao + incompletos
-    partes_processadas = sum(int(r.get("chunks", 0)) for r in resultados if status_ok(r["status"]))
-    duracao = time.perf_counter() - inicio_execucao
-    custo_estimado = estimar_custo_openai(args.modelo_embedding, ctx_execucao=ctx_exec)
-
-    log_dir = args.logs
-    log_dir.mkdir(parents=True, exist_ok=True)
-    registro_execucao = {
-        "data": datetime.now().isoformat(timespec="seconds"), "modo": args.modo,
-        "documentos": [{"arquivo": r["arquivo"], "status": r["status"],
-                        "estado_integridade": r.get("estado_integridade"), "chunks": r.get("chunks", 0)}
-                       for r in resultados],
-        "modelos": {"leitura": f"{args.provedor_leitura}:{modelo_leitura}",
-                    "ficha": f"{args.provedor_ficha}:{modelo_ficha}"},
-        "metricas_etapas": list(ctx_exec.metricas_etapas),
-        "metricas_recursos": metricas_recursos,
-        "custos_openai_estimados_usd": round(custo_estimado, 8) if custo_estimado is not None else None,
-    }
-    with (log_dir / "roer-integridade.jsonl").open("a", encoding="utf-8") as arquivo_log:
-        arquivo_log.write(json.dumps(registro_execucao, ensure_ascii=False) + "\n")
-
-    print(f"\n{'─'*50}")
-    print(f"✅ Concluídos: {ok}  ⚠️  Revisão: {revisao}  ❌ Incompletos: {incompletos}  ⏭️  Pulados: {pulados}")
-    if resumo["problemas"]:
-        imprimir_resumo_lote(resultados)
-    print(f"🧩 Partes processadas: {partes_processadas}")
-    print(f"📁 Leituras salvas em: {pasta_leituras.resolve()}")
-    print(f"📁 Fichas salvas em: {pasta_saida.resolve()}")
-    print("🧠 Memória conceitual: desativada no roer.py")
-    print(f"⏱️  Tempo total: {int(duracao // 60)}m {int(duracao % 60)}s")
-
-    uso_exec = ctx_exec.uso_openai
-    if uso_exec["chamadas_texto"] or uso_exec["chamadas_embedding"]:
-        print(
-            f"🌐 OpenAI: {uso_exec['chamadas_texto']} chamada(s) de texto + "
-            f"{uso_exec['chamadas_embedding']} de embeddings"
-        )
-        print(
-            f"🔢 Tokens: entrada {uso_exec['tokens_entrada']} | "
-            f"saída {uso_exec['tokens_saida']} | embeddings {uso_exec['tokens_embedding']}"
-        )
-        if custo_estimado is None:
-            print("💵 Custo estimado: indisponível para um dos modelos escolhidos")
-        else:
-            print(f"💵 Custo estimado: US$ {custo_estimado:.6f}")
-
-        registro_uso = {
-            "tipo_registro": "resumo_derivado", "execucao_id": ctx_exec.execucao_id,
-            "eventos": ctx_exec.log_eventos_uso.name, "falhas_registro_uso": ctx_exec.falhas_registro_uso,
-            "data": datetime.now().isoformat(timespec="seconds"),
-            "modo": args.modo,
-            "documentos_processados": ok,
-            "partes_processadas": partes_processadas,
-            "duracao_segundos": round(duracao, 2),
-            "provedor_leitura": args.provedor_leitura,
-            "modelo_leitura": modelo_leitura,
-            "provedor_ficha": args.provedor_ficha,
-            "modelo_ficha": modelo_ficha,
-            "provedor_embedding": args.provedor_embedding,
-            "modelo_embedding": args.modelo_embedding,
-            **uso_exec,
-            "custo_estimado_usd": round(custo_estimado, 8) if custo_estimado is not None else None,
-            "metricas_recursos": metricas_recursos,
-        }
-        anexar_jsonl(log_dir / "uso-openai.jsonl", registro_uso)
-        print(f"🧾 Uso registrado em: {(log_dir / 'uso-openai.jsonl').resolve()}")
-
-    problemas = [r for r in resultados if r.get("estado_integridade") in {"incompleto", "requer_revisao"}]
-    if problemas:
-        print("\nDocumentos que exigem atenção:")
-        for r in problemas:
-            causa = r.get("causa") or r.get("status")
-            print(f"  • {r['arquivo']}: {r.get('estado_integridade')} — {causa}")
-        print("Repita o mesmo comando para retomar; etapas válidas do cache serão reutilizadas.")
-
-
-    return int(bool(erros or ctx_exec.falhas_registro_uso))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.0] — 2026-12-26
+
+- Assign source indexing and local BGE-M3 production to Arrumar.
+- Retrieve approved originals with complete-document FTS5 and documentary vectors.
+- Add flexible paragraphs and sentence boundaries with zero vector overlap.
+- Preserve source hashes, intervals, approval and resumable generation records.
+- Distinguish imanent and relational interpretation in Roer and integrate Escavar.
+- Add temporal Digerir interpretation and optional private-issue conversation.
+- Add empty-library initialization and batch corpus reindexing.
+- Move automated tests to the repository root and tokenizer resources to their operational directory.
+- Refresh synthetic examples, privacy defaults and installation documentation.
+
+Earlier releases and their academic citation records remain part of the public
+project history. See the prior v0.1.1 DOI in the project README.
+
+
 All notable changes to the public edition of **O Rato** are documented in this file.
 
 ## [Unreleased]

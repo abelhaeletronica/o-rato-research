@@ -17,6 +17,7 @@
     "sqlite fts5"
   ],
   "license": "gpl-3.0-or-later",
-  "publication_date": "2026-12-11",
-  "access_right": "open"
+  "access_right": "open",
+  "version": "0.2.0",
+  "publication_date": "2026-12-26"
 }

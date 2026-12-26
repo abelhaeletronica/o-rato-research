@@ -39,3 +39,10 @@ rato/logs/
 
 # Sistema operacional
 .DS_Store
+
+# Current approved-source workflow and local-only settings
+textos-limpos/
+textos-por-limpar/
+.embeddings-documentais/
+.rato/
+proveniencia/

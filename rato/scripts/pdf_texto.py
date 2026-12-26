@@ -7,11 +7,14 @@ from io import BytesIO
 from pathlib import Path
 import hashlib
 import json
-import os
 import tempfile
 import unicodedata
 import sys
 import threading
+
+import yaml
+
+from documentos_rato import gravar_json_documental as gravar_json
 
 VERSAO = 1
 PDFIUM_LOCK = threading.RLock()
@@ -31,17 +34,6 @@ class FonteSemCmap(PDFRequerOCR):
 
 def sha256(caminho: Path) -> str:
     return hashlib.sha256(caminho.read_bytes()).hexdigest()
-
-
-def gravar_json(caminho: Path, dados: dict) -> None:
-    caminho.parent.mkdir(parents=True, exist_ok=True)
-    fd, nome = tempfile.mkstemp(dir=caminho.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as arquivo:
-            json.dump(dados, arquivo, ensure_ascii=False, indent=2)
-        os.replace(nome, caminho)
-    finally:
-        Path(nome).unlink(missing_ok=True)
 
 
 def dependencias():
@@ -100,6 +92,10 @@ def decidir_mapeamento(atual: str | None, candidatos: set[str]) -> str:
     if len(candidatos) != 1:
         raise PDFRequerOCR("Glifo sem correspondencia Unicode univoca: requer OCR ou revisao.")
     novo = next(iter(candidatos))
+    # O quadrado de lista do Word pode usar um código privado na fonte.
+    # Preserve o marcador público quando o próprio PDF já o declara.
+    if atual == "\u25aa" and novo == "\uf0a7":
+        return atual
     if unicodedata.category(novo).startswith("C"):
         raise PDFInseguro("Mapeamento para caractere de controle: requer revisao.")
     return novo
@@ -244,8 +240,99 @@ def caminho_relatorio(md: Path) -> Path:
     return md.parent / ".docling-current" / "preflight" / f"{md.name}.json"
 
 
+def caminho_relatorio_pdf(pdf: Path, pdf_hash: str, md_hash: str) -> Path:
+    """Registo por conteúdo junto da fonte, independente do caminho do Markdown."""
+    return pdf.parent / ".docling-current" / "preflight" / f"{pdf_hash}-{md_hash}.json"
+
+
+def guardar_relatorio_portatil(relatorio: dict) -> None:
+    pdf = Path(relatorio.get("pdf", ""))
+    if pdf.is_file() and relatorio.get("pdf_sha256") == sha256(pdf):
+        gravar_json(caminho_relatorio_pdf(pdf, relatorio["pdf_sha256"], relatorio["md_sha256"]), relatorio)
+
+
+def ler_relatorio(md: Path, pdf: Path, md_hash: str, pdf_hash: str) -> dict:
+    for caminho in (caminho_relatorio(md), caminho_relatorio_pdf(pdf, pdf_hash, md_hash)):
+        try:
+            dados = json.loads(caminho.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (isinstance(dados, dict) and dados.get("md_sha256") == md_hash
+                and dados.get("pdf_sha256") == pdf_hash and derivacao_coerente(dados)):
+            return dados
+    return {}
+
+
 def registrar_verificacao(md: Path, relatorio: dict) -> None:
-    gravar_json(caminho_relatorio(md), {**relatorio, "md_sha256": sha256(md)})
+    md_hash = sha256(md)
+    etapa = "revisao_externa" if relatorio.get("status") == "revisado-externamente" else "conversao"
+    dados = {
+        **relatorio, "md_sha256": md_hash,
+        "derivacao": [{"etapa": etapa, "pdf_sha256": relatorio.get("pdf_sha256"),
+                       "md_sha256": md_hash}],
+    }
+    gravar_json(caminho_relatorio(md), dados)
+    guardar_relatorio_portatil(dados)
+
+
+def registrar_derivacao_markdown(md: Path, anterior_sha256: str, etapa: str) -> bool:
+    """Liga uma transformação concluída à versão previamente validada.
+
+    Uma edição fora da cadeia deixa o relatório antigo intacto e o ROER bloqueia.
+    """
+    caminho = caminho_relatorio(md)
+    try:
+        relatorio = json.loads(caminho.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        relatorio = {}
+    if not relatorio:
+        try:
+            texto = md.read_text(encoding="utf-8")
+            meta = yaml.safe_load(texto.split("---", 2)[1]) if texto.startswith("---\n") else {}
+            fonte = (meta or {}).get("fonte") if isinstance(meta, dict) else None
+            pdf = Path(fonte) if isinstance(fonte, str) else None
+            if pdf is not None and pdf.is_file():
+                relatorio = ler_relatorio(md, pdf, anterior_sha256, sha256(pdf))
+        except (OSError, ValueError, IndexError, yaml.YAMLError):
+            return False
+    if (not isinstance(relatorio, dict)
+            or relatorio.get("status") not in {"ocr", "recuperado", "sem-defeito-detectado"}
+            or relatorio.get("md_sha256") != anterior_sha256
+            or not derivacao_coerente(relatorio)):
+        return False
+    pdf = Path(relatorio.get("pdf", ""))
+    if not pdf.is_file() or relatorio.get("pdf_sha256") != sha256(pdf):
+        return False
+    atual = sha256(md)
+    if atual == anterior_sha256:
+        return True
+    cadeia = relatorio.get("derivacao")
+    if not isinstance(cadeia, list):
+        cadeia = [{"etapa": "conversao", "pdf_sha256": relatorio["pdf_sha256"],
+                   "md_sha256": anterior_sha256}]
+    relatorio["derivacao"] = [*cadeia, {"etapa": etapa,
+                                      "anterior_sha256": anterior_sha256,
+                                      "md_sha256": atual}]
+    relatorio["md_sha256"] = atual
+    gravar_json(caminho, relatorio)
+    guardar_relatorio_portatil(relatorio)
+    return True
+
+
+def derivacao_coerente(relatorio: dict) -> bool:
+    cadeia = relatorio.get("derivacao")
+    if cadeia is None:  # Relatórios anteriores à cadeia continuam válidos pelo hash.
+        return True
+    if not isinstance(cadeia, list) or not cadeia or any(not isinstance(passo, dict) for passo in cadeia):
+        return False
+    if cadeia[0].get("pdf_sha256") != relatorio.get("pdf_sha256"):
+        return False
+    anterior = cadeia[0].get("md_sha256")
+    for passo in cadeia[1:]:
+        if passo.get("anterior_sha256") != anterior:
+            return False
+        anterior = passo.get("md_sha256")
+    return anterior == relatorio.get("md_sha256")
 
 
 def registrar_revisao_externa(md: Path, meta: dict, raiz: Path, extrator: str) -> None:
@@ -277,8 +364,38 @@ def _esta_dentro_da_raiz(caminho: Path, raiz_real: Path) -> bool:
     return dentro and p.is_file()
 
 
+def _localizar_pdf_por_identidade(origem, raiz: Path) -> Path:
+    """Localiza o PDF declarado por nome, tamanho e SHA-256 (sem caminho absoluto).
+
+    Procura primeiro pelo nome; se o PDF foi movido ou renomeado, aceita um
+    único ficheiro com o mesmo tamanho e o mesmo hash. Nunca aceita um PDF
+    cujo conteúdo difere do declarado.
+    """
+    if (not isinstance(origem, dict) or not isinstance(origem.get("nome"), str)
+            or not isinstance(origem.get("sha256"), str) or not isinstance(origem.get("bytes"), int)):
+        raise PDFInseguro("fonte-original incompleta; origem nao verificada.")
+    raiz_real = raiz.resolve()
+    candidatos = [p for pasta in (raiz / "fontes" / "PDF", raiz / "PDF") if pasta.is_dir()
+                  for p in pasta.rglob("*")
+                  if p.is_file() and not p.is_symlink() and p.suffix.lower() == ".pdf"
+                  and p.stat().st_size == origem["bytes"] and _esta_dentro_da_raiz(p, raiz_real)]
+    por_nome = [p for p in candidatos if p.name == origem["nome"] and sha256(p) == origem["sha256"]]
+    if len(por_nome) == 1:
+        return por_nome[0]
+    por_hash = [p for p in candidatos if sha256(p) == origem["sha256"]]
+    if len(por_hash) == 1:
+        return por_hash[0]
+    if len(por_hash) > 1:
+        raise PDFInseguro("Mais de um PDF com o SHA-256 declarado; origem ambigua.")
+    raise PDFInseguro("PDF declarado em fonte-original ausente ou alterado; origem nao verificada.")
+
+
 def localizar_pdf(md: Path, meta: dict, raiz: Path) -> Path | None:
     raiz_real = raiz.resolve()
+    origem = meta.get("fonte-original")
+    if (not isinstance(meta.get("fonte"), str) and isinstance(origem, dict)
+            and str(origem.get("nome", "")).lower().endswith(".pdf")):
+        return _localizar_pdf_por_identidade(origem, raiz)
     fonte = meta.get("fonte")
     if isinstance(fonte, str) and fonte.lower().endswith(".pdf"):
         p = Path(fonte)
@@ -298,21 +415,26 @@ def localizar_pdf(md: Path, meta: dict, raiz: Path) -> Path | None:
     return encontrados[0] if encontrados else None
 
 
-def verificar_markdown(md: Path, meta: dict, raiz: Path) -> bool:
-    """Retorna True se o Markdown precisou ser reconvertido."""
+def pdf_para_reconversao(md: Path, meta: dict, raiz: Path) -> Path | None:
+    """Valida o Markdown e retorna o PDF apenas quando exige reconversão."""
     pdf = localizar_pdf(md, meta, raiz)
     if pdf is None:
-        return False
-    try:
-        cache = json.loads(caminho_relatorio(md).read_text())
-    except (OSError, ValueError):
-        cache = {}
-    if not isinstance(cache, dict):
-        cache = {}
+        return None
+    pdf_hash = sha256(pdf)
+    md_hash = sha256(md)
+    cache = ler_relatorio(md, pdf, md_hash, pdf_hash)
+    if not cache:
+        # Um relatório anterior à inscrição de doc_uid continua válido se o
+        # ficheiro só diferir por essa linha (semântica explícita, sem recálculo).
+        from identidade_documental.frontmatter import sha256_sem_doc_uid
+        md_hash_sem_uid = sha256_sem_doc_uid(md.read_bytes())
+        if md_hash_sem_uid:
+            cache = ler_relatorio(md, pdf, md_hash_sem_uid, pdf_hash)
+            md_hash = md_hash_sem_uid if cache else md_hash
     if (cache.get("status") in {"recuperado", "sem-defeito-detectado", "ocr", "revisado-externamente", "validado-cobertura"}
-            and cache.get("versao") == VERSAO and cache.get("pdf_sha256") == sha256(pdf)
-            and cache.get("md_sha256") == sha256(md)):
-        return False
+            and cache.get("versao") == VERSAO and cache.get("pdf_sha256") == pdf_hash
+            and cache.get("md_sha256") == md_hash and derivacao_coerente(cache)):
+        return None
     md_hash = sha256(md)
     with tempfile.TemporaryDirectory(prefix="rato-preflight-") as pasta:
         preparado, relatorio = preparar_pdf(pdf, Path(pasta) / pdf.name)
@@ -320,13 +442,5 @@ def verificar_markdown(md: Path, meta: dict, raiz: Path) -> bool:
             if sha256(md) != md_hash:
                 raise PDFInseguro("Markdown modificado durante o diagnostico.")
             registrar_verificacao(md, relatorio)
-            return False
-    from argparse import Namespace
-    from converter import converter_pdf, docling_padrao, TIMEOUT_PADRAO
-    print(f"    -> Camada textual defeituosa: recuperando {pdf.name}", flush=True)
-    args = Namespace(saida=md.parent, forcar=True, docling=docling_padrao(),
-                     device="cpu", com_ocr=False, timeout=TIMEOUT_PADRAO)
-    status, detalhe = converter_pdf(pdf, md, args)
-    if status != "ok":
-        raise PDFInseguro(f"Recuperacao nao publicada: {detalhe}")
-    return True
+            return None
+    return pdf

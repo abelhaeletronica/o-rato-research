@@ -18,13 +18,40 @@ from config_rato import (
     OLLAMA_GENERATE_URL,
 )
 
-OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings"
 
 
 class FalhaGeracao(RuntimeError):
     def __init__(self, mensagem: str, registro: dict | None = None):
         super().__init__(mensagem)
         self.registro = registro or {}
+
+
+def verificar_ollama(modelo: str) -> bool:
+    """Confere a disponibilidade do modelo local antes de iniciar uma leitura."""
+    try:
+        resposta = requests.get(OLLAMA_GENERATE_URL.rsplit("/", 1)[0] + "/tags", timeout=5)
+        resposta.raise_for_status()
+        modelos = [item["name"] for item in resposta.json()["models"]]
+    except (requests.RequestException, ValueError, KeyError, TypeError) as erro:
+        print(f"Não foi possível consultar os modelos do Ollama: {erro}")
+        return False
+    if modelo in modelos or f"{modelo}:latest" in modelos:
+        return True
+    print(f"Modelo '{modelo}' não encontrado. Modelos disponíveis: {modelos}")
+    print(f"Execute: ollama pull {modelo}")
+    return False
+
+
+def texto_ollama_completo(dados: dict, *, contexto: int | None = None) -> str:
+    """Extrai texto de uma resposta única, recusando sinais de truncamento."""
+    if dados.get("done") is False or dados.get("done_reason") == "length":
+        raise FalhaGeracao("O Ollama interrompeu a geração antes de concluir a resposta.")
+    if contexto and (dados.get("prompt_eval_count") or 0) >= contexto - 1:
+        raise FalhaGeracao("A leitura atingiu o limite de contexto do Ollama.")
+    texto = dados.get("response")
+    if not isinstance(texto, str) or not texto.strip():
+        raise FalhaGeracao("O Ollama retornou uma resposta vazia.")
+    return texto.strip()
 
 
 def ollama_gerar(
@@ -89,11 +116,15 @@ def ollama_embeddings_lote(
     url_legado: str = OLLAMA_EMBED_LEGACY_URL,
     post_fn: Callable[..., Any] | None = None,
     sleep_fn: Callable[[float], None] | None = None,
+    truncar: bool | None = None,
+    permitir_legado: bool = True,
 ) -> list[list[float]]:
     """Gera embeddings para um lote no Ollama; divide o lote ou usa endpoint legado se necessário."""
     post = post_fn or requests.post
     dormir = sleep_fn or time.sleep
     payload = {"model": modelo, "input": textos}
+    if truncar is not None:
+        payload["truncate"] = truncar
     ultimo_erro: Exception | None = None
     for tentativa in range(tentativas):
         try:
@@ -117,13 +148,17 @@ def ollama_embeddings_lote(
             ollama_embeddings_lote(
                 textos[:meio], modelo, tentativas=tentativas, timeout=timeout,
                 url=url, url_legado=url_legado, post_fn=post_fn, sleep_fn=sleep_fn,
+                truncar=truncar, permitir_legado=permitir_legado,
             )
             + ollama_embeddings_lote(
                 textos[meio:], modelo, tentativas=tentativas, timeout=timeout,
                 url=url, url_legado=url_legado, post_fn=post_fn, sleep_fn=sleep_fn,
+                truncar=truncar, permitir_legado=permitir_legado,
             )
         )
 
+    if not permitir_legado:
+        raise RuntimeError(f"Ollama /api/embed falhou sem fallback potencialmente truncante: {ultimo_erro}")
     try:
         return ollama_embeddings_legado(textos, modelo, timeout=timeout, url_legado=url_legado, post_fn=post_fn)
     except requests.RequestException as exc:
@@ -151,100 +186,4 @@ def ollama_embeddings(
                 url=url, url_legado=url_legado, post_fn=post_fn, sleep_fn=sleep_fn,
             )
         )
-    return embeddings
-
-
-def openai_embeddings_lote(
-    textos: list[str],
-    modelo: str,
-    *,
-    tentativas: int = 3,
-    timeout: int = 600,
-    url: str = OPENAI_EMBEDDINGS_URL,
-    ao_registrar: Callable[[dict[str, Any], list[list[float]]], None] | None = None,
-    post_fn: Callable[..., Any] | None = None,
-    sleep_fn: Callable[[float], None] | None = None,
-) -> list[list[float]]:
-    """Envia um sublote de embeddings OpenAI preservando diagnóstico de erros HTTP permanentes."""
-    api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
-        raise RuntimeError("OPENAI_API_KEY não configurada no ambiente")
-    post = post_fn or requests.post
-    dormir = sleep_fn or time.sleep
-    ultimo_erro: Exception | None = None
-    for tentativa in range(tentativas):
-        try:
-            resposta = post(
-                url,
-                json={"model": modelo, "input": textos},
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                timeout=timeout,
-            )
-            if 400 <= resposta.status_code < 500 and resposta.status_code not in {408, 429}:
-                try:
-                    erro = resposta.json().get("error", {})
-                    mensagem = erro.get("message", "") if isinstance(erro, dict) else str(erro)
-                except ValueError:
-                    mensagem = "Resposta sem diagnóstico JSON"
-                raise ValueError(f"HTTP {resposta.status_code}: {mensagem or 'Pedido recusado pela OpenAI'}")
-            resposta.raise_for_status()
-            corpo_resposta = resposta.json()
-            break
-        except ValueError as exc:
-            raise RuntimeError(f"OpenAI falhou ao gerar embeddings: {exc}") from exc
-        except (requests.RequestException, RuntimeError) as exc:
-            ultimo_erro = exc
-            if tentativa < tentativas - 1:
-                dormir(3 * (tentativa + 1))
-    else:
-        raise RuntimeError(f"OpenAI falhou ao gerar embeddings: {ultimo_erro}")
-    # Depois de um HTTP bem-sucedido, validação e contabilização não
-    # pertencem à política de retentativa do transporte.
-    embeddings = []
-    try:
-        dados = sorted(corpo_resposta.get("data", []), key=lambda item: item.get("index", 0))
-        if [item.get("index") for item in dados] != list(range(len(textos))):
-            raise RuntimeError("Indices de embeddings OpenAI invalidos")
-        vetores = [item.get("embedding") for item in dados]
-        if len(vetores) != len(textos) or not all(isinstance(v, list) for v in vetores):
-            raise RuntimeError("Resposta de embeddings OpenAI em formato inesperado")
-        embeddings = vetores
-    finally:
-        if ao_registrar is not None:
-            ao_registrar(corpo_resposta, embeddings)
-    return embeddings
-
-
-def openai_embeddings(
-    textos: list[str],
-    modelo: str,
-    *,
-    tentativas: int = 3,
-    lote_fn: Callable[[list[str], str, int], list[list[float]]] | None = None,
-    **kwargs: Any,
-) -> list[list[float]]:
-    """Divide pedidos OpenAI por orçamento conservador de bytes UTF-8 (tokens <= bytes)."""
-    lotes: list[list[str]] = []
-    lote: list[str] = []
-    tamanho = 0
-    for indice, texto in enumerate(textos):
-        tamanho_texto = len(texto.encode("utf-8"))
-        if not texto.strip():
-            raise RuntimeError(f"Entrada de embedding {indice + 1} vazia")
-        if tamanho_texto > 8192:
-            raise RuntimeError(
-                f"Entrada de embedding {indice + 1} excede o limite conservador de 8192 bytes UTF-8; reduza o texto"
-            )
-        if lote and (tamanho + tamanho_texto > 200_000 or len(lote) >= 2048):
-            lotes.append(lote)
-            lote = []
-            tamanho = 0
-        lote.append(texto)
-        tamanho += tamanho_texto
-    if lote:
-        lotes.append(lote)
-    enviar = lote_fn or (lambda sub, m, t: openai_embeddings_lote(sub, m, tentativas=t, **kwargs))
-    embeddings: list[list[float]] = []
-    for sublote in lotes:
-        embeddings.extend(enviar(sublote, modelo, tentativas))
     return embeddings

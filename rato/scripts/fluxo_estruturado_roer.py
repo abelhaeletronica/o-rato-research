@@ -2,183 +2,61 @@
 
 from dataclasses import dataclass
 from functools import partial
-import re
 from typing import Callable
 
 from contratos_roer import (
-    CAMPOS_SINTESE,
-    FORMAT_JSON, MARKER,
-    render_ficha,
+    CAMPOS_CONDENSACAO, ESQUEMA_CONDENSACAO, ESQUEMA_FICHA,
+    MARKER,
+    render_ficha, render_imanente, ESQUEMA_SEQUENCIAL, ESQUEMA_INTERNO,
+)
+from prompts_roer import (
+    TEMPLATE_LEITURA_JSON, TEMPLATE_CONDENSACAO_JSON, TEMPLATE_FICHA_JSON,
+    pedido_leitura, pedido_condensacao, pedido_ficha, pedido_movimento, pedido_interno,
 )
 from geracao_estruturada_roer import gerar
 from inferencia_rato import FalhaGeracao
 from registros_roer import digest, serializar
+from orcamentos_roer import MODELO_OLLAMA_PADRAO, MODELO_TERRA
+from tokens_locais_roer import contar
 
 
-TEMPLATE_LEITURA_JSON = """\
-Leia o trecho abaixo com atenção.
+# Limites conhecidos do endpoint e do contexto solicitado ao Ollama neste fluxo.
+CONTEXTOS_CONHECIDOS = {("openai", MODELO_TERRA): 1_050_000,
+                       ("ollama", MODELO_OLLAMA_PADRAO): 16_384}
 
-Não faça um resumo escolar.
-Não tente explicar tudo.
-Use apenas o que aparece no trecho.
 
-A tarefa desta etapa é observar o trecho, não fechar a interpretação do texto inteiro.
-Procure produzir matéria-prima útil para a consolidação posterior.
-
-Perguntas de orientação:
-- O que parece acontecer neste trecho?
-- O que parece organizar o argumento local?
-- Que ideia, relação ou passagem precisaria permanecer se 90% do trecho fosse apagado?
-- O que é difícil, estranho, instável ou potencialmente central?
-- Que autores, obras, exemplos ou casos são mobilizados?
-
-Não confunda frequência com centralidade.
-Um termo pode aparecer muitas vezes e ainda assim ser secundário.
-Um conceito pode aparecer pouco e ainda assim organizar o trecho.
-
-Prefira poucos elementos bem observados a listas longas.
-Quando houver dúvida, marque como hipótese ou centralidade instável.
-Não copie os enunciados do template na resposta.
-
-Preserve termos técnicos importantes no idioma original quando necessário.
-Se o trecho for bibliografia, agradecimentos, ficha catalográfica, lista de links ou notas editoriais, classifique como MATERIAL PARATEXTUAL.
-
-Identificação do texto: "{titulo}".
-Este é o trecho {parte_atual} de {total_partes}.
-
-{format_json}"""
-
-TEMPLATE_SINTESE_JSON = """\
-Você está aproximando leituras locais de um mesmo texto chamado "{titulo}".
-
-As unidades abaixo cobrem: {escopo}.
-
-Não tente fechar o sentido do texto inteiro.
-Procure apenas o que retorna, o que se conecta e o que parece ganhar peso entre essas partes.
-
-Formato obrigatório:
-
-Responda somente com um objeto JSON conforme o esquema.
-
-partes_declaradas: liste as partes cobertas como números inteiros.
-
-Nos campos de observações, cada item contém texto e partes_referidas. Registre em partes_referidas apenas números de partes que possam ser associados à observação a partir das leituras fornecidas. Use [] quando a associação não estiver identificável. Não atribua a uma observação todo o escopo do grupo por padrão.
-
-recorrencias: conceitos, termos ou problemas que retornam entre as partes
-
-relacoes: relações conceituais que parecem ligar as partes
-
-passagens_densas: frases ou ideias difíceis que parecem importantes
-
-zonas_de_baixa_confianca: conceitos ou relações ainda instáveis, mas possivelmente centrais
-
-zonas_de_baixa_confianca pode ser [] quando não houver zonas de baixa confiança.
-
-autores_obras: preserve todos os autores e obras citados nas leituras anteriores, sem omitir nenhum
-
-autores_obras pode ser [] quando não houver autores nem obras.
-
-palavras_chave: termos relevantes em uma lista de strings. Exemplo: environment, Umwelt, feedback
-
----
-LEITURAS:
-"""
-
-TEMPLATE_FICHA_JSON = """\
-Você está consolidando rastros de leitura de um texto chamado "{titulo}".
-
-Não use conhecimento externo.
-Não transforme hipótese em certeza.
-Não tente produzir uma interpretação definitiva.
-Não tente tornar o texto mais coerente, sistemático ou conclusivo do que ele parece ser.
-
-A tarefa desta etapa não é decidir o que é mais importante no texto.
-A tarefa é reorganizar em prosa os rastros encontrados nas leituras-brutas para que possam ser reencontrados mais tarde.
-
-Imagine alguém retornando a esta ficha daqui a dois anos.
-O objetivo não é substituir o texto original.
-O objetivo é reavivar algo que possa ter sido esquecido.
-
-Não confunda recorrência com centralidade.
-Um termo pode aparecer muitas vezes e ainda assim ser secundário.
-Um conceito pode aparecer pouco e ainda assim merecer preservação.
-
-Não ranqueie conceitos.
-Não escolha uma tese central.
-Não transforme a ficha em resumo escolar.
-Não apresente conclusões fechadas.
-
-Quando houver dúvida:
-- preserve a dúvida;
-- indique a incerteza;
-- não feche a interpretação.
-
-Responda somente com um objeto JSON conforme o esquema. Use listas ordenadas de observações em prosa. Cada item tem texto e partes_referidas. Registre em partes_referidas os números das partes identificáveis a partir das atribuições do material. Não use o escopo da unidade como atribuição de um item. Use [] se a parte não for identificável. Uma referência [Parte N] nas orientações abaixo corresponde a um número em partes_referidas.
-
-Formato obrigatório:
-
-movimento_geral:
-Descreva em prosa o percurso do texto.
-
-Acompanhe o movimento das partes sem reduzir o texto a uma tese única.
-Procure mostrar o que parece acontecer, que problemas surgem, que deslocamentos ocorrem e que questões ganham ou perdem presença ao longo da leitura.
-
-rastros_preservados:
-Percorra o material de leitura fornecido, com atenção especial às zonas densas ou passagens densas e às palavras-chave.
-
-Não decida quais são os conceitos mais importantes.
-Não descarte elementos apenas porque aparecem pouco.
-Não transforme as zonas densas em explicações definitivas.
-
-Procure preservar:
-- conceitos, relações ou problemas que aparecem no material de leitura fornecido;
-- passagens difíceis, estranhas ou instáveis;
-- autores, obras, exemplos, casos, imagens ou situações registradas no material de leitura fornecido;
-- termos técnicos no idioma original quando forem relevantes;
-- tensões que ainda não precisam ser resolvidas;
-- elementos que parecem merecer retorno futuro.
-
-Escreva em parágrafos curtos.
-Apresente os rastros preservados em blocos de prosa fragmentária, sem usar conectivos de conclusão ou pacificação como "portanto", "dessa forma" ou "com isso".
-Cada parágrafo pode reunir rastros próximos, mas sem forçar uma síntese única.
-Use referências [Parte N].
-
-referencias_mobilizadas:
-Reorganize em prosa os autores, obras, exemplos, casos, imagens ou situações citadas no material de leitura fornecido.
-Não omita uma referência registrada no material fornecido apenas porque ela parece lateral.
-
-Não agrupe tudo numa lista genérica.
-Quando a função da referência estiver clara, indique como ela participa do trecho.
-Quando não estiver clara, preserve apenas o rastro e indique a incerteza.
-
-Use referências [Parte N].
-
-perguntas_abertas:
-Registre perguntas que permanecem após a leitura.
-
-Prefira perguntas geradas pelo próprio texto ou pelas zonas densas.
-Não responda às perguntas.
-
-riscos_de_reducao:
-Indique como o texto poderia ser achatado por uma leitura rápida.
-
-O que provavelmente se perderia nessa redução?
-Use referências [Parte N] quando possível.
-
-rastros_para_retomar:
-Liste poucos elementos que podem merecer retorno futuro.
-
-Podem ser conceitos, autores, passagens, tensões, perguntas ou relações ainda pouco claras.
-Não explique excessivamente.
-Preserve-os como rastros de investigação.
-
-palavras_chave_finais:
-termos relevantes em uma lista de strings. Exemplo: ensaio, reificação, anacronismo, crítica imanente
-Use listas vazias em referencias_mobilizadas ou perguntas_abertas para ausência explícita, quando aplicável.
-
----
-MATERIAL DE LEITURA:
-"""
+def escolher_consolidacao(estrategia, provedor, modelo, pedido, teto_saida, *,
+                          limite_contexto=None, canonicas=True, esquema=ESQUEMA_FICHA):
+    """Escolhe antes da inferência, com limite conservador para entrada e saída."""
+    if estrategia not in {"direta", "hierarquica", "auto"}:
+        raise ValueError(f"Estratégia de consolidação desconhecida: {estrategia}")
+    if limite_contexto is not None and limite_contexto <= 0:
+        raise ValueError("Limite de contexto deve ser positivo")
+    if estrategia == "hierarquica":
+        return "hierarquica"
+    if not canonicas:
+        if estrategia == "auto":
+            return "hierarquica"
+        raise FalhaGeracao("Consolidação direta exige leituras JSON canônicas")
+    conhecido = (16_384 if provedor == "ollama" else
+                CONTEXTOS_CONHECIDOS.get((provedor, modelo)))
+    contexto = (min(conhecido, limite_contexto) if conhecido and limite_contexto else
+                (limite_contexto or conhecido or 16_384))
+    entrada_pedido, exata = contar(pedido, provedor, modelo)
+    entrada_esquema, _ = contar(serializar(esquema), provedor, modelo)
+    # O esquema é reservado mesmo quando o Ollama o aplica como gramática.
+    # A diferença observada entre tokenizer local e prompt_eval_count foi 11.
+    entrada_maxima = entrada_pedido + entrada_esquema + (64 if exata else 0)
+    margem = max(2048, (contexto + 9) // 10) if contexto else 0
+    cabe = bool(contexto and entrada_maxima + teto_saida + margem <= contexto)
+    if cabe:
+        return "direta"
+    if estrategia == "auto":
+        return "hierarquica"
+    raise FalhaGeracao(
+        f"Consolidação direta sem margem de contexto comprovada: entrada<= {entrada_maxima}, "
+        f"saída={teto_saida}, margem={margem}, contexto={contexto or 'desconhecido'}"
+    )
 
 
 @dataclass(frozen=True)
@@ -195,32 +73,9 @@ class DependenciasFluxo:
     solicitar_resposta: Callable
     consolidar_unidades: Callable
     formatar_partes_cobertas: Callable
-    max_unidades_finais: int
     max_rodadas_sintese: int
-    grupo_max_partes: int
     timeout_segundos: int
     ollama_url: str
-
-
-def pedido_leitura(titulo, parte, total, chunk):
-    return TEMPLATE_LEITURA_JSON.format(
-        titulo=titulo, parte_atual=parte, total_partes=total, format_json=FORMAT_JSON
-    ) + "---\nTRECHO:\n" + chunk + "\n"
-
-
-def pedido_sintese(title, units, material, *, rodada: int = 1):
-    escopo = f"{units[0]['rotulo']} a {units[-1]['rotulo']}"
-    prompt = TEMPLATE_SINTESE_JSON.format(titulo=title, escopo=escopo) + material + "\n"
-    if rodada > 1:
-        antes, marcador, dados = prompt.partition("\n---\nLEITURAS:\n")
-        prompt = (antes + "\nReutilize as atribuições disponíveis nos itens recebidos. "
-                  "O escopo da unidade não atribui uma parte a um item sem referência.\n"
-                  + marcador + dados)
-    return prompt
-
-
-def pedido_ficha(titulo, material):
-    return TEMPLATE_FICHA_JSON.format(titulo=titulo) + material + "\n"
 
 
 def unidade(rotulo, partes, conteudo, origem, atribuiveis):
@@ -228,9 +83,61 @@ def unidade(rotulo, partes, conteudo, origem, atribuiveis):
             "partes_atribuiveis": sorted(atribuiveis), "origem": origem, "conteudo": conteudo}
 
 
+def validar_condensacao_partes(grupo, obj):
+    if len(serializar(obj).encode("utf-8")) >= len(serializar(grupo).encode("utf-8")):
+        raise ValueError("Condensação sem redução de volume")
+    for campo in CAMPOS_CONDENSACAO:
+        entrada_partes = set()
+        for item in grupo:
+            conteudo = item["conteudo"]
+            if item["origem"] == "leitura_json":
+                if conteudo[campo]:
+                    entrada_partes.update(item["partes_fornecidas"])
+            else:
+                entrada_partes.update(n for obs in conteudo[campo]
+                                      for n in obs["partes_referidas"])
+        saida_partes = {n for obs in obj[campo] for n in obs["partes_referidas"]}
+        if entrada_partes != saida_partes:
+            raise ValueError(f"Atribuições divergentes na condensação: {campo}")
+
+
+def capacidade_saida_grupo(grupo, provedor, modelo, teto_saida):
+    """Exige espaço para transportar literalmente as cinco dimensões.
+
+    É uma condição de capacidade, não uma previsão do tamanho da geração.
+    """
+    if any(item["origem"] not in {"leitura_json", "condensacao_json"} for item in grupo):
+        cabecalho = ("PARTES-COBERTAS:\nMOVIMENTO:\nCONCEITOS-ESTRUTURANTES:\n"
+                     "ZONAS-DENSAS:\nREFERÊNCIAS:\nPALAVRAS-CHAVE:\n")
+        material = cabecalho + "\n".join(str(item["conteudo"]) for item in grupo)
+        necessario, _ = contar(material, provedor, modelo)
+        return necessario <= teto_saida
+    partes = sorted({n for item in grupo for n in item["partes_fornecidas"]})
+    projecao = {"partes_declaradas": partes}
+    for campo in CAMPOS_CONDENSACAO:
+        observacoes = []
+        for item in grupo:
+            valor = item["conteudo"][campo]
+            if item["origem"] == "leitura_json":
+                for texto in ([valor] if isinstance(valor, str) else valor or []):
+                    observacoes.append({"texto": texto,
+                                        "partes_referidas": item["partes_fornecidas"]})
+            else:
+                observacoes.extend(valor)
+        projecao[campo] = observacoes
+    necessario, _ = contar(serializar(projecao), provedor, modelo)
+    return necessario <= teto_saida
+
+
 def etapa_json(deps: DependenciasFluxo, registros, tipo, etapa, prompt, provedor, modelo, tokens, contexto,
                temperatura, think, partes, *, entradas=(), atribuiveis=None, exclusivo=False,
-               ctx_doc=None):
+               ctx_doc=None, estrategia_consolidacao=None, validar_extra=None):
+    alvo = getattr(registros, "etapa_retomada", None)
+    if alvo and provedor == "openai":
+        if etapa == alvo:
+            tokens = registros.orcamento_retomada
+        elif ordem_etapa(etapa) < ordem_etapa(alvo):
+            exclusivo = True
     assinatura = deps.assinatura_chamada(provedor, modelo, etapa, num_predict=tokens,
                                          num_ctx=contexto, temperature=temperatura, think=think)
     deps.anunciar_etapa(etapa)
@@ -248,9 +155,13 @@ def etapa_json(deps: DependenciasFluxo, registros, tipo, etapa, prompt, provedor
         registrar_etapa_fn=deps.registrar_etapa,
     )
     try:
+        extras = ({"estrategia_consolidacao": estrategia_consolidacao}
+                  if estrategia_consolidacao is not None else {})
+        if validar_extra is not None:
+            extras["validar_extra"] = validar_extra
         registro, reaproveitado = registros.executar(
             tipo, etapa, prompt, assinatura, partes, transporte, entradas=entradas,
-            atribuiveis=atribuiveis, somente_cache=exclusivo,
+            atribuiveis=atribuiveis, somente_cache=exclusivo, **extras,
         )
     except (ValueError, RuntimeError, KeyError) as erro:
         raise FalhaGeracao(f"{etapa}: {erro}",
@@ -265,71 +176,158 @@ def etapa_json(deps: DependenciasFluxo, registros, tipo, etapa, prompt, provedor
     return registro
 
 
+def ordem_etapa(etapa: str) -> tuple[int, int, int]:
+    if etapa.startswith("leitura_"):
+        return (0, int(etapa.split("_")[1]), 0)
+    if etapa.startswith(("sintese_r", "condensacao_r")):
+        rodada, grupo = etapa.split("_r", 1)[1].split("_g")
+        return (1, int(rodada), int(grupo))
+    if etapa.startswith("interno_"):
+        return (3, int(etapa.split("_")[1]), 0)
+    if etapa == "ficha_final":
+        return (2, 0, 0)
+    raise ValueError(f"Etapa de retomada desconhecida: {etapa}")
+
+
 def leitura_json(deps: DependenciasFluxo, registros, titulo, chunk, parte, total, provedor, modelo, tokens, think, exclusivo,
-                 *, ctx_doc=None):
+                 *, ctx_doc=None, contexto_ollama=8192, experimental=False):
     pedido = pedido_leitura(titulo, parte, total, chunk)
+    if provedor == "ollama" and not exclusivo:
+        from capacidade_leitura_roer import verificar_leitura
+        verificar_leitura(chunk, pedido, provedor, modelo, contexto_ollama, tokens,
+                         estruturado=True, experimental=experimental)
     return etapa_json(deps, registros, "leitura", f"leitura_{parte:04}", pedido, provedor, modelo,
-                      tokens, 8192, 0.2, think, {parte}, entradas=[digest(chunk)], exclusivo=exclusivo,
+                      tokens, contexto_ollama, 0.2, think, {parte}, entradas=[digest(chunk)], exclusivo=exclusivo,
                       ctx_doc=ctx_doc)
 
 
 def sintetizar_e_fichar(deps: DependenciasFluxo, registros, titulo, leituras, registros_leitura, nome_cache,
                        provedor, modelo, orcamentos, limite_ficha, think_sintese, think_ficha,
                        temperatura, *, legado=False, somente_cache_sinteses=False, retomar=1,
-                       ctx_doc=None):
+                       ctx_doc=None, limite_contexto=None, interno=None):
+    def pedido_final(material):
+        if interno is None:
+            return pedido_ficha(titulo, material)
+        return pedido_movimento(titulo, material)
+
+    esquema = ESQUEMA_SEQUENCIAL if interno is not None else ESQUEMA_FICHA
     unidades = [
         unidade(f"[Parte {n}]", {n},
                 texto if legado else registros_leitura[n-1]["resultado"]["objeto"],
                 "leitura_markdown_validada" if legado else "leitura_json", {n})
         for n, texto in enumerate(leituras, 1)
     ]
-    leituras_historicas = unidades if legado else []
+    pedido_direto = pedido_final(serializar(unidades))
+    escolhida = escolher_consolidacao(
+        "auto", provedor, modelo, pedido_direto, limite_ficha,
+        limite_contexto=limite_contexto,
+        esquema=esquema, canonicas=legado or len(registros_leitura) == len(leituras),
+    )
     rodada = 1
-    while len(unidades) > deps.max_unidades_finais and rodada <= deps.max_rodadas_sintese:
+    def ficha_cabe(itens):
+        pedido = pedido_final(serializar(itens))
+        return escolher_consolidacao("auto", provedor, modelo, pedido, limite_ficha,
+                                    esquema=esquema, limite_contexto=limite_contexto) == "direta"
+
+    while (escolhida == "hierarquica" and not ficha_cabe(unidades)
+           and rodada <= deps.max_rodadas_sintese):
+        limite = orcamentos[min(rodada, len(orcamentos)) - 1]
+        plano = []
+        i = 0
+        while i < len(unidades):
+            melhor = i + 1
+            for fim in range(i + 2, len(unidades) + 1):
+                candidato = unidades[i:fim]
+                pedido = pedido_condensacao(titulo, candidato, serializar(candidato))
+                if (escolher_consolidacao("auto", provedor, modelo, pedido, limite,
+                        limite_contexto=limite_contexto, esquema=ESQUEMA_CONDENSACAO) != "direta"
+                        or not capacidade_saida_grupo(candidato, provedor, modelo, limite)):
+                    break
+                melhor = fim
+            plano.append(unidades[i:melhor])
+            i = melhor
+        if len(plano) >= len(unidades):
+            raise FalhaGeracao(f"Condensação R{rodada}: nenhuma redução viável com o orçamento de saída")
         novas = []
-        for i in range(0, len(unidades), deps.grupo_max_partes):
-            grupo = unidades[i:i + deps.grupo_max_partes]
-            numero = i // deps.grupo_max_partes + 1
+        for grupo in plano:
+            if len(grupo) == 1:
+                novas.extend(grupo)
+                continue
+            numero = len(novas) + 1
             partes = {n for item in grupo for n in item["partes_fornecidas"]}
-            rotulo = f"[Síntese R{rodada}G{numero} - {deps.formatar_partes_cobertas(sorted(partes))}]"
-            etapa = f"sintese_r{rodada}_g{numero}"
+            rotulo = f"[Condensação R{rodada}G{numero} - {deps.formatar_partes_cobertas(sorted(partes))}]"
+            etapa = f"condensacao_r{rodada}_g{numero}"
             if legado:
                 pares = [(item["rotulo"], item["conteudo"]) for item in grupo]
                 texto = deps.consolidar_unidades(
                     titulo, pares, rodada, numero, modelo, nome_cache, provedor,
-                    orcamentos, retomar, somente_cache_sinteses=True, think=think_sintese, ctx_doc=ctx_doc,
+                    orcamentos, retomar, somente_cache_sinteses=somente_cache_sinteses,
+                    think=think_sintese, limite_contexto=limite_contexto, ctx_doc=ctx_doc,
                 )
-                narrativa = re.split(r"(?im)^\s*RECORRÊNCIAS\s*:", texto, maxsplit=1)
-                atribuiveis = {int(n) for n in MARKER.findall(narrativa[1])} & partes if len(narrativa) == 2 else set()
-                novas.append(unidade(rotulo, partes, texto, "sintese_markdown_validada", atribuiveis))
+                atribuiveis = {int(n) for n in MARKER.findall(texto)} & partes
+                novas.append(unidade(rotulo, partes, texto, "condensacao_markdown", atribuiveis))
                 continue
-            prompt = pedido_sintese(titulo, grupo, serializar(grupo), rodada=rodada)
+            prompt = pedido_condensacao(titulo, grupo, serializar(grupo))
             atribuiveis = {n for item in grupo for n in item["partes_atribuiveis"]}
             registro = etapa_json(
-                deps, registros, "sintese", etapa, prompt, provedor, modelo,
-                orcamentos[min(rodada, len(orcamentos)) - 1], 16384, 0.2, think_sintese, partes,
+                deps, registros, "condensacao", etapa, prompt, provedor, modelo,
+                limite, 16384, 0.2, think_sintese, partes,
                 entradas=[digest(serializar(item)) for item in grupo], atribuiveis=atribuiveis,
                 exclusivo=somente_cache_sinteses or rodada < retomar,
+                validar_extra=lambda obj, grupo=grupo: validar_condensacao_partes(grupo, obj),
                 ctx_doc=ctx_doc,
             )
             obj = registro["resultado"]["objeto"]
-            referencias = {n for campo in CAMPOS_SINTESE for item in obj[campo] for n in item["partes_referidas"]}
-            novas.append(unidade(rotulo, partes, obj, "sintese_json", referencias))
+            referencias = {n for campo in CAMPOS_CONDENSACAO
+                           for item in obj[campo] for n in item["partes_referidas"]}
+            novas.append(unidade(rotulo, partes, obj, "condensacao_json", referencias))
+        if len(novas) >= len(unidades) or len(serializar(novas).encode("utf-8")) >= len(serializar(unidades).encode("utf-8")):
+            raise FalhaGeracao(f"Condensação R{rodada}: volume não reduzido")
         unidades = novas
         rodada += 1
+    if escolhida == "hierarquica" and not ficha_cabe(unidades):
+        raise FalhaGeracao("Limite de rodadas de condensação atingido")
 
     material = unidades
-    if legado and rodada > 1:
-        # Leituras individuais sustentam citações que as sínteses históricas
-        # não associaram a observações. Os textos das sínteses seguem intactos.
-        material = {"sinteses": unidades, "leituras_para_conferir_atribuicoes": leituras_historicas}
-    disponiveis = {n for item in unidades + leituras_historicas for n in item["partes_atribuiveis"]}
-    prompt = pedido_ficha(titulo, serializar(material))
+    disponiveis = {n for item in unidades for n in item["partes_atribuiveis"]}
+    prompt = pedido_direto if escolhida == "direta" else pedido_final(serializar(material))
     registro = etapa_json(
-        deps, registros, "ficha", "ficha_final", prompt, provedor, modelo,
+        deps, registros, "sequencial" if interno is not None else "ficha", "ficha_final", prompt, provedor, modelo,
         limite_ficha, 16384, temperatura, think_ficha, set(range(1, len(leituras) + 1)),
         entradas=[digest(serializar(material))], atribuiveis=disponiveis,
+        estrategia_consolidacao="direta" if escolhida == "direta" else "condensacao",
         ctx_doc=ctx_doc,
     )
     resultado = registro["resultado"]
-    return (*render_ficha(resultado["objeto"]), resultado["data"])
+    if interno is None:
+        return (*render_ficha(resultado["objeto"]), resultado["data"], escolhida)
+
+    from sintese_imanente import tarefas
+    pendentes = tarefas(interno)
+    analises = []
+    lote = 0
+    while pendentes:
+        lote += 1
+        grupo = pendentes[:6]
+        while grupo:
+            pedido = pedido_interno(titulo, grupo)
+            teto = min(limite_ficha, 4000)
+            if escolher_consolidacao("auto", provedor, modelo, pedido, teto,
+                                     limite_contexto=limite_contexto, esquema=ESQUEMA_INTERNO) == "direta":
+                break
+            grupo.pop()
+        if not grupo:
+            raise FalhaGeracao("Contexto insuficiente para analisar os excertos internos.")
+
+        def conferir(obj, total=len(grupo)):
+            if len(obj["observacoes"]) != total:
+                raise ValueError("Faltam observações sobre as passagens selecionadas.")
+
+        partes = {t["parte"] for _, ts in grupo for t in ts}
+        etapa = etapa_json(deps, registros, "interno", f"interno_{lote}", pedido, provedor, modelo,
+                           teto, 16384, temperatura, think_ficha, partes,
+                           entradas=[digest(serializar(grupo))], validar_extra=conferir, ctx_doc=ctx_doc)
+        for (tipo, ts), obs in zip(grupo, etapa["resultado"]["objeto"]["observacoes"], strict=True):
+            analises.append((tipo, ts, obs["texto"].strip()))
+        pendentes = pendentes[len(grupo):]
+    return (*render_imanente(resultado["objeto"], analises, registros_leitura), resultado["data"], escolhida)

@@ -22,12 +22,16 @@ from functools import lru_cache
 from copy import copy
 from pathlib import Path
 from typing import Optional
+from urllib.parse import unquote
 
 import yaml
 
+from documentos_rato import gravar_json_documental
+from config_rato import REPO_ROOT, TEXTOS_ENTRADA_PADRAO, TEXTOS_POR_LIMPAR_PADRAO
+
 from i18n_rato import adicionar_argumento_idioma, aplicar_idioma_cli, t
 from pdf_texto import (
-    preparar_pdf, registrar_verificacao, sha256, PDFInseguro, PDFRequerOCR,
+    pdf_para_reconversao, preparar_pdf, registrar_verificacao, sha256, PDFInseguro, PDFRequerOCR,
     PDFIUM_LOCK, VERSAO,
 )
 
@@ -71,9 +75,13 @@ def listar_pdfs(entrada: Path, recursivo: bool) -> list[Path]:
     return sorted({*entrada.glob("*.pdf"), *entrada.glob("*.PDF")})
 
 
+def destino_pdf_unico(pdf: Path, saida: Path) -> Path:
+    return saida / f"{slug(pdf.stem)}.md"
+
+
 def destino_markdown(pdf: Path, entrada: Path, saida: Path) -> Path:
     if entrada.is_file():
-        return saida / f"{slug(pdf.stem)}.md"
+        return destino_pdf_unico(pdf, saida)
 
     rel = pdf.relative_to(entrada)
     digest = hashlib.sha1(str(rel).encode("utf-8")).hexdigest()[:8]
@@ -142,25 +150,35 @@ def publicar_evidencia(destino: Path, json_docling: Path) -> None:
     if not isinstance(documento, dict) or not isinstance(documento.get("texts"), list):
         raise ValueError("JSON estrutural sem texts")
     cache = destino.parent / ".docling-current" / "evidencias"
-    cache.mkdir(parents=True, exist_ok=True)
     evidencia = cache / f"{destino.name}.json"
     dados = {"versao": 1, "sha256": hashlib.sha256(destino.read_bytes()).hexdigest(),
              "documento": documento}
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=cache,
-                                     delete=False) as arquivo:
-        temporario = Path(arquivo.name)
-        try:
-            json.dump(dados, arquivo, ensure_ascii=False)
-        except Exception:
-            temporario.unlink(missing_ok=True)
-            raise
-    try:
-        temporario.replace(evidencia)
-    finally:
-        temporario.unlink(missing_ok=True)
+    gravar_json_documental(evidencia, dados, indent=None)
+
+
+def destino_asset_pdf(destino: Path, relativo: Path) -> tuple[Path, Path]:
+    pastas_fluxo = {REPO_ROOT / TEXTOS_POR_LIMPAR_PADRAO,
+                    REPO_ROOT / TEXTOS_ENTRADA_PADRAO}
+    compartilhado = destino.parent.resolve() in {p.resolve() for p in pastas_fluxo}
+    final = (REPO_ROOT if compartilhado else destino.parent) / relativo
+    link = Path("..") / relativo if compartilhado else relativo
+    return final, link
 
 
 def converter_pdf(pdf: Path, destino: Path, args: argparse.Namespace) -> tuple[str, str]:
+    # Uma interrupção após a promoção do Markdown pode deixar a relação P6
+    # pendente. A retomada confere novamente o artefacto material antes do skip.
+    if destino.is_file() and destino.resolve().is_relative_to(REPO_ROOT.resolve()):
+        try:
+            partes = destino.read_text(encoding="utf-8").split("---", 2)
+            meta_existente = yaml.safe_load(partes[1]) if len(partes) == 3 else None
+            if (isinstance(meta_existente, dict) and meta_existente.get("doc_uid")
+                    and isinstance(meta_existente.get("fonte-original"), dict)
+                    and meta_existente["fonte-original"].get("sha256") == sha256(pdf)):
+                from identidade_documental.operacao import registrar_conversao_pdf
+                registrar_conversao_pdf(REPO_ROOT, pdf, destino, meta_existente["fonte-original"]["sha256"])
+        except (OSError, ValueError, yaml.YAMLError) as erro:
+            return "fail", f"Registro P6 da conversão pendente: {erro}"
     if destino.exists() and destino.stat().st_size > 1000 and not args.forcar:
         return "skip", "arquivo já existe"
     destino.parent.mkdir(parents=True, exist_ok=True)
@@ -203,15 +221,15 @@ def converter_pdf(pdf: Path, destino: Path, args: argparse.Namespace) -> tuple[s
                     f"Formulas nao decodificadas nas paginas {paginas_formula}: requer revisao antes de fichar."
                 )
             for link in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", texto):
-                imagem = Path(link)
+                imagem = Path(unquote(link))
                 imagem = imagem if imagem.is_absolute() else candidato.parent / imagem
                 if not imagem.resolve().is_relative_to(pasta.resolve()) or not imagem.is_file():
-                    raise PDFInseguro("Imagem da conversao ausente ou fora da pasta temporaria.")
+                    raise PDFInseguro(f"Imagem da conversao ausente ou fora da pasta temporaria: {link}")
                 relativo = Path("assets") / destino.stem / relatorio["pdf_sha256"] / imagem.name
-                final = destino.parent / relativo
+                final, link_final = destino_asset_pdf(destino, relativo)
                 final.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(imagem, final)
-                texto = texto.replace(f"]({link})", f"]({relativo.as_posix()})")
+                texto = texto.replace(f"]({link})", f"]({link_final.as_posix()})")
             meta = {}
             if original and original.startswith(b"---\n"):
                 partes = original.decode("utf-8").split("---", 2)
@@ -221,7 +239,9 @@ def converter_pdf(pdf: Path, destino: Path, args: argparse.Namespace) -> tuple[s
                 raise PDFInseguro("Frontmatter existente invalido.")
             for campo in ("integridade-md", "conversao"):
                 meta.pop(campo, None)
-            meta["fonte"] = str(pdf.resolve())
+            from identidade_documental.producao import metadados_origem
+
+            meta = metadados_origem(meta, pdf, relatorio["pdf_sha256"], novo=original is None)
             meta["conversao"] = {"preflight": relatorio["status"], "pdf-sha256": relatorio["pdf_sha256"]}
             candidato.write_text("---\n" + yaml.safe_dump(meta, allow_unicode=True, sort_keys=False)
                                   + "---\n\n" + texto, encoding="utf-8")
@@ -244,15 +264,35 @@ def converter_pdf(pdf: Path, destino: Path, args: argparse.Namespace) -> tuple[s
                 final_cache.parent.mkdir(parents=True, exist_ok=True)
                 (pasta / ".docling-current" / categoria / f"{candidato.name}.json").replace(final_cache)
             candidato.replace(destino)
+            if meta.get("doc_uid") and isinstance(meta.get("fonte-original"), dict):
+                from identidade_documental.operacao import registrar_conversao_pdf
+                registrar_conversao_pdf(REPO_ROOT, pdf, destino, relatorio["pdf_sha256"])
             return "ok", ""
     except Exception as erro:
         return "fail", f"Preflight/conversao bloqueados: {erro}"
+
+
+def verificar_markdown(md: Path, meta: dict, raiz: Path) -> bool:
+    """Retorna True se o Markdown precisou ser reconvertido."""
+    pdf = pdf_para_reconversao(md, meta, raiz)
+    if pdf is None:
+        return False
+    print(f"    -> Camada textual defeituosa: recuperando {pdf.name}", flush=True)
+    args = argparse.Namespace(saida=md.parent, forcar=True, docling=docling_padrao(),
+                              device="cpu", com_ocr=False, timeout=TIMEOUT_PADRAO)
+    status, detalhe = converter_pdf(pdf, md, args)
+    if status != "ok":
+        raise PDFInseguro(f"Recuperacao nao publicada: {detalhe}")
+    return True
 
 
 def validar_cobertura(pdf: Path, documento: dict, ocr: bool = False) -> None:
     """Rejeita paginas perdidas; a metrica nao certifica semantica nem ordem."""
     import pypdfium2
     from collections import Counter, defaultdict
+    # O Docling normalmente descarta esta linha editorial, que nao integra o
+    # conteudo do livro e pode ser a maior parte do texto de folhas preliminares.
+    linha_producao = re.compile(r"GRASSENI-Pi-226\.qxd\s+\d{1,2}/\d{1,2}/\d{2,4}\s+\d{1,2}:\d{2}\s+[AP]M\s+Page\s+[ivxlcdm]+", re.IGNORECASE)
     paginas = defaultdict(list)
     for item in documento.get("texts", []):
         for prov in item.get("prov", []):
@@ -269,7 +309,8 @@ def validar_cobertura(pdf: Path, documento: dict, ocr: bool = False) -> None:
             pagina = fonte[i]
             texto = pagina.get_textpage()
             try:
-                entrada = Counter(c.lower() for c in texto.get_text_range() if c.isalpha())
+                texto_entrada = linha_producao.sub("", texto.get_text_range())
+                entrada = Counter(c.lower() for c in texto_entrada if c.isalpha())
                 saida = Counter(c.lower() for c in " ".join(paginas[i + 1]) if c.isalpha())
                 # OCR pode corrigir caracteres de uma camada textual defeituosa;
                 # comparar sua identidade seria inadequado. Ainda assim, perder
@@ -278,7 +319,10 @@ def validar_cobertura(pdf: Path, documento: dict, ocr: bool = False) -> None:
                     not saida or (entrada.total() >= 100 and saida.total() < entrada.total() * 0.5)
                 ):
                     raise PDFInseguro(f"Perda textual suspeita no OCR da pagina {i + 1}; requer revisao.")
-                if not ocr and entrada and (entrada - saida).total() / entrada.total() > 0.10:
+                if not ocr and entrada and (
+                    (entrada.total() >= 300 and (entrada - saida).total() / entrada.total() > 0.10)
+                    or (entrada.total() < 300 and (entrada - saida).total() > 25)
+                ):
                     raise PDFInseguro(f"Perda textual suspeita na pagina {i + 1}; requer revisao.")
             finally:
                 texto.close()
@@ -287,7 +331,8 @@ def validar_cobertura(pdf: Path, documento: dict, ocr: bool = False) -> None:
 
 def _converter_docling(pdf: Path, destino: Path, args: argparse.Namespace) -> tuple[str, str]:
 
-    tmp_output = args.saida / ".docling-current"
+    # Os links relativos das imagens partem da pasta do Markdown candidato.
+    tmp_output = destino.parent
     tmp_output.mkdir(parents=True, exist_ok=True)
     produzido = tmp_output / f"{pdf.stem}.md"
     estrutura = tmp_output / f"{pdf.stem}.json"
@@ -350,7 +395,7 @@ def main() -> int:
     aplicar_idioma_cli()
     parser = argparse.ArgumentParser(description=t("converter.cli.desc"))
     parser.add_argument("entrada", type=Path, help=t("converter.cli.entrada"))
-    parser.add_argument("--saida", type=Path, default=Path("."), help=t("converter.cli.saida"))
+    parser.add_argument("--saida", type=Path, default=Path("textos-por-limpar"), help=t("converter.cli.saida"))
     parser.add_argument("--docling", type=Path, default=DOCLING_PADRAO, help=t("converter.cli.docling"))
     parser.add_argument(
         "--device",

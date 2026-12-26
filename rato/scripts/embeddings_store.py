@@ -6,6 +6,7 @@ import json
 import math
 import os
 import tempfile
+import unicodedata
 from pathlib import Path
 
 from documentos_rato import bloquear_arquivo
@@ -36,6 +37,56 @@ def validar_vetor(vetor, dimensoes):
     norma = math.hypot(*vetor)
     if not math.isfinite(norma) or norma == 0:
         raise ValueError("Norma de embedding invalida")
+
+
+def validar_chunk_sqlite_migrado(conn, raiz, registro, hashes_fonte=None):
+    """Confere um JSONL novo com o chunk textual e a identidade P6 atuais.
+
+    A origem SQLite é apenas uma âncora de proveniência; o vetor deixa de
+    depender de ``chunks.embedding_json`` após a migração.
+    """
+    from config_rato import ficheiro_regular, pertence_ao_corpus
+    from documentos_rato import hash_corpo_indexado, ler_documento_indexado
+
+    if registro.get("origem_registro") != "chunk_sqlite_migrado" or registro.get("tipo") != "chunk-textual":
+        raise ValueError("Contrato de chunk migrado inválido")
+    caminho = registro.get("caminho")
+    if not isinstance(caminho, str) or not pertence_ao_corpus(caminho) or not ficheiro_regular(raiz, caminho):
+        raise ValueError("Fonte do chunk migrado fora do corpus autorizado")
+    row = conn.execute(
+        "SELECT d.caminho,d.hash,c.parte,c.texto,c.hash,p.doc_uid,p.natureza,"
+        "p.localizacao_estado,p.caminho_atual FROM chunks c "
+        "JOIN documentos d ON d.id=c.documento_id "
+        "JOIN p6_linhas l ON l.documento_id=d.id AND l.papel_linha='atual' "
+        "JOIN p6_documentos p ON p.doc_uid=l.doc_uid WHERE c.id=? AND d.id=?",
+        (registro.get("origem_chunk_sqlite"), registro.get("documento_id")),
+    ).fetchone()
+    if row is None:
+        raise ValueError("Chunk ou identidade P6 ausente")
+    doc_path, body_sha, parte, texto, chunk_sha, uid, natureza, localizacao, atual = row
+    if (doc_path != caminho or body_sha != registro.get("corpo_sha256")
+            or parte != registro.get("parte") or texto != registro.get("texto")
+            or chunk_sha != registro.get("texto_sha256") or uid != registro.get("doc_uid")
+            or natureza != registro.get("natureza_documental")
+            or unicodedata.normalize("NFC", atual or "") != unicodedata.normalize("NFC", caminho)
+            or chunk_sha != hashlib.sha256(texto.encode()).hexdigest()
+            or registro.get("categoria_embedding") !=
+            ("documental" if natureza == "markdown_fonte" else "interpretativo")):
+        raise ValueError("Texto, natureza ou proveniência do chunk migrado diverge")
+    identidade(registro)
+    modelo = (registro.get("provedor_embedding"), registro.get("modelo_embedding"))
+    dimensoes = {("openai", "text-embedding-3-small"): 1536, ("ollama", "bge-m3"): 1024}.get(modelo)
+    if dimensoes is None:
+        raise ValueError("Modelo do chunk migrado diverge")
+    validar_vetor(registro.get("embedding"), dimensoes)
+    hashes_fonte = {} if hashes_fonte is None else hashes_fonte
+    if caminho not in hashes_fonte:
+        fonte = raiz / caminho
+        hashes_fonte[caminho] = (hashlib.sha256(fonte.read_bytes()).hexdigest(),
+                                hash_corpo_indexado(ler_documento_indexado(fonte).corpo))
+    if hashes_fonte[caminho] != (registro.get("fonte_sha256"), body_sha):
+        raise ValueError("Estado material da fonte mudou")
+    return localizacao == "presente"
 
 
 def possui(registro, provedor, modelo, dimensoes):
@@ -142,3 +193,16 @@ def backfill(arquivo, provedor, modelo, dimensoes, gerar, limite=5, lote=5, dry_
                     os.unlink(nome)
             resumo["gravados"] += len(indices)
         return resumo
+
+
+LIMITE_LEITURA_EMBEDDING_CARACTERES = 5000  # contrato histórico do Roer
+
+
+def preparar_texto_leitura_embedding(texto: str, limite: int = LIMITE_LEITURA_EMBEDDING_CARACTERES) -> str:
+    """Projeção interpretativa histórica, com truncamento declarado no registro."""
+    texto = texto.strip()
+    if len(texto) <= limite:
+        return texto
+    inicio = int(limite * 0.7)
+    fim = limite - inicio
+    return texto[:inicio].rstrip() + "\n[...]\n" + texto[-fim:].lstrip()

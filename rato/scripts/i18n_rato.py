@@ -54,12 +54,8 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "converter · limpar · catalogar",
     },
     "toca.menu.roer.desc": {
-        "en": "readings · embeddings · research notes",
-        "pt": "leituras · embeddings · fichas",
-    },
-    "toca.menu.escavar.desc": {
-        "en": "conditions of abstraction · experiments",
-        "pt": "condições da abstração · experimentos",
+        "en": "close reading · connections · interpretive sheets",
+        "pt": "leitura imanente · relações · fichas",
     },
     "toca.menu.farejar.desc": {
         "en": "index · search · conceptualize · update",
@@ -73,6 +69,44 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "en": "library status",
         "pt": "estado da biblioteca",
     },
+    "toca.menu.arrumar.desc": {
+        "en": "index originals and maintain search indexes",
+        "pt": "indexar originais e manter os índices de busca",
+    },
+    "toca.arrumar.acao": {"en": "Arrumar action", "pt": "Operação do Arrumar"},
+    "toca.arrumar.raiz": {"en": "Corpus root", "pt": "Raiz do corpus"},
+    "toca.arrumar.db": {"en": "SQLite path", "pt": "Caminho do SQLite"},
+    "toca.arrumar.documento": {"en": "Approved original Markdown", "pt": "Markdown original aprovado"},
+    "toca.arrumar.armazenamento": {"en": "JSONL directory", "pt": "Diretório JSONL"},
+    "toca.arrumar.limite": {"en": "Document tokens per segment", "pt": "Tokens por segmento documental"},
+    "toca.roer.relacional": {"pt": "Incluir ou atualizar a leitura relacional com originais da biblioteca? A busca usa BGE-M3 local.", "en": "Include or refresh the relational reading using local BGE-M3 and original sources?"},
+    "toca.roer.relacional_openai": {"pt": "Enviar excertos do original em estudo e passagens de outras obras à OpenAI para a análise relacional? Escolha Não para fazer essa etapa localmente com o Ollama.", "en": "Send excerpts from the original under study and passages from other works to OpenAI? Choose No to use local Ollama."},
+    "toca.arrumar.estrutura": {"pt": "Reconhecer capítulos e autorias", "en": "Identify chapters and authors"},
+    "toca.arrumar.gravar_estrutura": {
+        "pt": "Gravar o mapa estrutural de {alvo}? Escolha Não para apenas visualizar.",
+        "en": "Save the structural map for {alvo}? Choose No to preview only.",
+    },
+    "toca.arrumar.indexar": {"pt": "Indexar original · FTS5 + BGE-M3 local", "en": "Index original · FTS5 + local BGE-M3"},
+    "toca.arrumar.selecionar": {"pt": "Selecione um original em textos-limpos", "en": "Select an original in textos-limpos"},
+    "toca.arrumar.numero": {"pt": "Número do original (vazio para voltar)", "en": "Original number (blank to return)"},
+    "toca.arrumar.confirmar_original": {"pt": "Indexar {arquivo} com FTS5 e BGE-M3 local?", "en": "Index {arquivo} with FTS5 and local BGE-M3?"},
+    "toca.arrumar.roer_agora": {"pt": "FTS5 e BGE-M3 verificados · {arquivo}\nDeseja roer este documento agora?", "en": "FTS5 and BGE-M3 verified · {arquivo}\nRead this document with Roer now?"},
+    "toca.arrumar.op1": {"en": "Diagnose source index", "pt": "Diagnosticar índice das fontes"},
+    "toca.arrumar.op2": {"en": "Update source index", "pt": "Atualizar índice das fontes"},
+    "toca.arrumar.op3": {"en": "Diagnose document vectors", "pt": "Diagnosticar vetores documentais"},
+    "toca.arrumar.op4": {"en": "Vectorize an original with local BGE-M3", "pt": "Vetorizar original com BGE-M3 local"},
+    "toca.arrumar.op7": {"en": "Review P6 invalidation pending", "pt": "Rever pendências de invalidação P6"},
+    "toca.arrumar.sem_pendencias": {"en": "No withdrawn sources with P6 relations pending review.", "pt": "Nenhuma fonte retirada com relações P6 pendentes de revisão."},
+    "toca.arrumar.selecionar_pendencia": {"en": "Select the source to review (number; blank to return)", "pt": "Selecione a fonte a rever (número; vazio para voltar)"},
+    "toca.arrumar.selecionar_versao": {"en": "Select the text version", "pt": "Selecione a versão textual"},
+    "toca.arrumar.confirmados": {"en": "Confirmed derivative relations:", "pt": "Derivações confirmadas:"},
+    "toca.arrumar.ambiguos": {"en": "Ambiguous relations (not automatically included):", "pt": "Relações ambíguas (não incluídas automaticamente):"},
+    "toca.arrumar.selecionar_legados": {"en": "Legacy products to include (numbers separated by spaces; blank for none)", "pt": "Produtos legados a incluir (números separados por espaços; vazio para nenhum)"},
+    "toca.arrumar.selecionar_jsonl": {"en": "Ambiguous JSONL to include (numbers; blank for none)", "pt": "JSONL ambíguos a incluir (números; vazio para nenhum)"},
+    "toca.arrumar.selecao_invalida": {"en": "Invalid selection.", "pt": "Seleção inválida."},
+    "toca.arrumar.lista_exata": {"en": "Exact list proposed for deletion:", "pt": "Lista exata proposta para eliminação:"},
+    "toca.arrumar.confirmacao_eliminar": {"en": "Type ELIMINAR to authorize exactly this list", "pt": "Digite ELIMINAR para autorizar exatamente esta lista"},
+    "toca.arrumar.voltar": {"en": "Back", "pt": "Voltar"},
     "toca.menu.idioma.titulo": {"en": "LANGUAGE", "pt": "IDIOMA"},
     "toca.menu.idioma.desc": {
         "en": "interface: English / Português (current: {atual})",
@@ -101,26 +135,6 @@ MENSAGENS: dict[str, dict[str, str]] = {
     "toca.estado.col_existe": {"en": "Exists?", "pt": "Existe?"},
     "toca.estado.raiz": {"en": "Project root: {raiz}", "pt": "Raiz do projeto: {raiz}"},
     # Buscas conceituais duplas
-    "toca.busca_dupla.aviso": {
-        "en": "Two independent searches will be executed.",
-        "pt": "Serão executadas duas buscas independentes.",
-    },
-    "toca.busca_dupla.confirmar": {
-        "en": "Run both searches?",
-        "pt": "Executar ambas as buscas?",
-    },
-    "toca.busca_dupla.cancelada": {
-        "en": "Searches cancelled.",
-        "pt": "Buscas canceladas.",
-    },
-    "toca.busca_dupla.falhou": {
-        "en": "Search {rotulo} failed (exit code {codigo}); the other search continues.",
-        "pt": "A busca {rotulo} falhou (código {codigo}); a outra busca continua.",
-    },
-    "toca.busca_dupla.erro": {
-        "en": "Search {rotulo} could not be executed: {exc}; the other search continues.",
-        "pt": "A busca {rotulo} não pôde ser executada: {exc}; a outra busca continua.",
-    },
     # Docling e seletores de arquivo
     "toca.docling.dispositivo": {
         "en": "Processing device",
@@ -156,42 +170,38 @@ MENSAGENS: dict[str, dict[str, str]] = {
     },
     "toca.sel_md.lista": {"en": "Markdown files", "pt": "Arquivos Markdown"},
     "toca.sel_md.numero": {"en": "File number", "pt": "Número do arquivo"},
-    "toca.costuras.sem_grupos": {
-        "en": "No groupable stitch files found in fichas/costuras.",
-        "pt": "Não encontrei costuras agrupáveis em fichas/costuras.",
-    },
-    "toca.costuras.digitar": {
-        "en": "Stitch files separated by spaces",
-        "pt": "Arquivos de costura separados por espaço",
-    },
-    "toca.costuras.titulo": {
-        "en": "Choose the stitch group",
-        "pt": "Escolha o conjunto de costuras",
-    },
-    "toca.costuras.lista": {"en": "Stitch groups", "pt": "Conjuntos de costuras"},
-    "toca.costuras.item": {
-        "en": "{chave} ({qtd} stitch file(s))",
-        "pt": "{chave} ({qtd} costura(s))",
-    },
     # Menu CAÇAR
     "toca.cacar.desc": {
-        "en": "Convert, clean, and catalog PDFs or Markdown.",
-        "pt": "Converter, limpar e catalogar PDFs ou Markdown.",
+        "en": "Convert, diagnose, and catalog PDFs, EPUBs, or Markdown.",
+        "pt": "Converter, diagnosticar e catalogar PDFs, EPUBs ou Markdown.",
     },
     "toca.cacar.etapa": {"en": "Stage", "pt": "Etapa"},
     "toca.cacar.op1": {
         "en": "Convert PDF/folder to Markdown",
         "pt": "Converter PDF/pasta em Markdown",
     },
-    "toca.cacar.op2": {"en": "Clean Markdown", "pt": "Limpar Markdown"},
+    "toca.cacar.op2": {"en": "Diagnose Markdown (read only)", "pt": "Diagnosticar Markdown (somente leitura)"},
     "toca.cacar.op3": {
         "en": "Catalog Markdown/folder",
         "pt": "Catalogar Markdown/pasta",
     },
     "toca.cacar.op4": {
-        "en": "Convert PDF and clean/catalog Markdown afterwards",
-        "pt": "Converter PDF e limpar/catalogar o Markdown depois",
+        "en": "Convert PDF and catalog Markdown afterwards",
+        "pt": "Converter PDF e catalogar o Markdown depois",
     },
+    "toca.cacar.op5": {"en": "Convert EPUB and catalog Markdown afterwards", "pt": "Converter EPUB e catalogar o Markdown depois"},
+    "toca.cacar.op6": {"en": "Import Markdown as a new source for review", "pt": "Importar Markdown como nova fonte para revisão"},
+    "toca.cacar.escolher_md_fonte": {"en": "Choose a Markdown file", "pt": "Escolha um Markdown para importar"},
+    "toca.cacar.md_caminho": {"en": "Markdown file path", "pt": "Caminho do arquivo Markdown"},
+    "toca.cacar.md_revisar": {
+        "pt": "Cópia criada em {caminho}. Revise o texto, o título e a autoria. Para aprovar, mova a cópia para textos-limpos/ mantendo o doc_uid.",
+        "en": "Copy created at {caminho}. Review the text, title and authorship. To approve, move the copy to textos-limpos/ and keep its doc_uid.",
+    },
+    "toca.cacar.escolher_epub": {"en": "Choose EPUB to convert", "pt": "Escolha EPUB para converter"},
+    "toca.cacar.todos_epubs": {"en": "(process all EPUBs in the folder)", "pt": "(processar todos os EPUBs da pasta)"},
+    "toca.cacar.epub_manual": {"en": "EPUB or EPUB folder", "pt": "EPUB ou pasta de EPUBs"},
+    "toca.cacar.subpasta": {"en": "📁 {nome}/", "pt": "📁 {nome}/"},
+    "toca.cacar.pasta_anterior": {"en": "../ (parent folder)", "pt": "../ (pasta anterior)"},
     "toca.voltar": {"en": "Back to main menu", "pt": "Voltar ao menu principal"},
     "toca.cacar.escolher_pdf": {
         "en": "Choose PDF to convert",
@@ -217,24 +227,12 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "Limite de PDFs, vazio para todos",
     },
     "toca.cacar.escolher_md_limpar": {
-        "en": "Choose Markdown to clean",
-        "pt": "Escolha Markdown para limpar",
+        "en": "Choose Markdown to diagnose",
+        "pt": "Escolha Markdown para diagnosticar",
     },
     "toca.cacar.md_manual": {
         "en": "Markdown file or folder",
         "pt": "Arquivo Markdown ou pasta",
-    },
-    "toca.cacar.notas_rodape": {
-        "en": "Convert footnotes to Markdown?",
-        "pt": "Converter notas de rodapé para Markdown?",
-    },
-    "toca.cacar.duvidas_ocr": {
-        "en": "Mark OCR doubts?",
-        "pt": "Marcar dúvidas de OCR?",
-    },
-    "toca.cacar.catalogar_final": {
-        "en": "Catalog at the end?",
-        "pt": "Catalogar ao final?",
     },
     "toca.cacar.escolher_md_cat": {
         "en": "Choose Markdown to catalog",
@@ -253,38 +251,54 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "Limite de arquivos, vazio para todos",
     },
     "toca.cacar.md_alvo": {
-        "en": "Markdown to clean/catalog: {alvo}",
-        "pt": "Markdown para limpar/catalogar: {alvo}",
+        "en": "Markdown to catalog: {alvo}",
+        "pt": "Markdown para catalogar: {alvo}",
     },
     "toca.cacar.erro_conv": {
-        "en": "Conversion incomplete or failed. Cleaning and cataloging were not started. Check rato/logs/conversao-docling.tsv.",
-        "pt": "Conversão incompleta ou com erro. A limpeza e a catalogação não foram iniciadas. Consulte rato/logs/conversao-docling.tsv.",
+        "en": "Conversion incomplete or failed. Cataloging was not started. Check rato/logs/conversao-docling.tsv.",
+        "pt": "Conversão incompleta ou com erro. A catalogação não foi iniciada. Consulte rato/logs/conversao-docling.tsv.",
     },
     # Menu ROER
+    "toca.roer.comparar": {
+        "pt": "Leitura ou ficha antiga sem hash. Preservar os arquivos e gerar uma versão de comparação em {pasta}, fora do índice? Escolha Não para cancelar.",
+        "en": "Legacy reading or sheet without a hash. Preserve the files and generate a comparison version in {pasta} outside the index? Choose No to cancel.",
+    },
     "toca.roer.modo": {"en": "Mode", "pt": "Modo"},
     "toca.roer.modo.completo": {
-        "en": "Readings, embeddings, SQLite, and sheets",
-        "pt": "Leituras, embeddings, SQLite e fichas",
+        "en": "Immanent and relational reading",
+        "pt": "Leitura imanente e relacional",
     },
-    "toca.roer.modo.indexar": {
-        "en": "Embeddings and SQLite",
-        "pt": "Embeddings e SQLite",
-    },
+    "toca.roer.modo.imanente": {"pt": "Ler apenas o documento", "en": "Read the document alone"},
+    "toca.roer.modo.relacional": {"pt": "Atualizar relações de uma ficha existente", "en": "Update relations in an existing sheet"},
     "toca.roer.modo.fichar": {
-        "en": "Interpretive sheet",
-        "pt": "Ficha interpretativa",
+        "en": "Create a sheet from an existing reading",
+        "pt": "Gerar ficha a partir de uma leitura existente",
     },
     "toca.roer.modo.retomar": {
-        "en": "Resume with mandatory cache",
-        "pt": "Retomada com cache obrigatório",
+        "en": "Resume processing or build a sheet from a raw reading",
+        "pt": "Continuar processamento ou gerar ficha da leitura bruta",
     },
     "toca.roer.aviso_fichar": {
-        "en": "Warning: fichar mode uses an existing raw reading in fichas/leituras-brutas/ and does not generate embeddings. If no reading exists yet, run indexar or completo first.",
-        "pt": "Aviso: o modo fichar usa uma leitura bruta já existente em fichas/leituras-brutas/ e não gera embeddings. Se ainda não houver leitura, rode indexar ou completo primeiro.",
+        "en": "This mode uses an existing raw reading. If none exists, choose completo first.",
+        "pt": "Este modo usa uma leitura bruta existente. Se ainda não houver uma, escolha completo primeiro.",
     },
-    "toca.roer.aviso_indexar": {
-        "en": "indexar mode creates/updates raw readings, SQLite, and embeddings, but does not generate a final sheet.",
-        "pt": "O modo indexar gera/atualiza leituras brutas, SQLite e embeddings, mas não cria ficha final.",
+    "toca.roer.perfil.terra": {
+        "pt": "Terra · comparar com leitura salva (Qwen ou Terra)",
+        "en": "Terra · compare using a saved reading (Qwen or Terra)",
+    },
+    "toca.roer.terra_ausente": {
+        "pt": "Nenhuma leitura compatível na biblioteca ou nas comparações. Nenhuma geração iniciada.",
+        "en": "No matching library or comparison reading. No generation started.",
+    },
+    "toca.roer.biblioteca": {"pt": "Biblioteca", "en": "Library"},
+    "toca.roer.terra_origem": {"pt": "Leitura de origem", "en": "Source reading"},
+    "toca.roer.terra_completo": {
+        "pt": "Enviar à API paga da OpenAI (Terra) as leituras de {arquivo} da versão {versao}, trechos originais e passagens de outras obras para síntese e relações? Nova versão em {destino}.",
+        "en": "Send the readings of {arquivo} from {versao}, original excerpts and passages from other works to the paid OpenAI API (Terra) for synthesis and relations? New version in {destino}.",
+    },
+    "toca.roer.terra_imanente": {
+        "pt": "Enviar à API paga da OpenAI (Terra) as leituras de {arquivo} da versão {versao} e trechos da própria obra para síntese? Nova versão em {destino}.",
+        "en": "Send the readings of {arquivo} from {versao} and excerpts from that work to the paid OpenAI API (Terra) for synthesis? New version in {destino}.",
     },
     "toca.roer.perfil": {
         "en": "Processing profile",
@@ -309,10 +323,6 @@ MENSAGENS: dict[str, dict[str, str]] = {
     "toca.roer.pasta_fichas": {
         "en": "Sheets output folder",
         "pt": "Pasta de saída das fichas",
-    },
-    "toca.roer.emb_openai": {
-        "en": "OpenAI embedding model",
-        "pt": "Modelo OpenAI de embeddings",
     },
     "toca.roer.emb_local": {
         "en": "Local embedding model",
@@ -356,11 +366,11 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "Modelo Ollama de consolidação/ficha (alternativa: qwen3:14b)",
     },
     "toca.roer.retomar_unico": {
-        "en": "Select a single file to resume.",
-        "pt": "Selecione um único arquivo para retomar.",
+        "en": "Select a single file for this mode.",
+        "pt": "Selecione um único arquivo para este modo.",
     },
     "toca.roer.retomar_de": {"en": "Resume from", "pt": "Retomar a partir de"},
-    "toca.roer.retomar_ficha": {"en": "Final sheet", "pt": "Ficha final"},
+    "toca.roer.retomar_ficha": {"en": "Resume final sheet from cache", "pt": "Retomar ficha final pelo cache"},
     "toca.roer.retomar_r2": {"en": "Second round", "pt": "Segunda rodada"},
     "toca.roer.retomar_r3": {"en": "Third round", "pt": "Terceira rodada"},
     "toca.roer.subpastas": {
@@ -399,31 +409,25 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "en": "Roer did not start: check the input or prerequisites.",
         "pt": "Roer não iniciou: verifique a entrada ou os pré-requisitos.",
     },
+    "toca.roer.novo_teto": {
+        "en": "{etapa} reached {atual} output tokens. New ceiling for this stage (paid retry)",
+        "pt": "{etapa} atingiu {atual} tokens de saída. Novo teto apenas para esta etapa (nova chamada paga)",
+    },
+    "toca.roer.confirmar_retentativa": {
+        "en": "Retry {etapa} with up to {novo} output tokens? This is an additional paid API call; earlier stages must come from cache.",
+        "pt": "Repetir {etapa} com até {novo} tokens de saída? É uma chamada paga adicional; etapas anteriores devem vir do cache.",
+    },
+    "toca.roer.teto_invalido": {
+        "en": "Enter an integer above {atual} and at most 32000; no retry was run.",
+        "pt": "Indique um inteiro superior a {atual} e até 32000; nenhuma nova tentativa foi executada.",
+    },
     "toca.roer.interrompido": {
         "en": "Roer interrupted (exit code {codigo}).",
         "pt": "Roer interrompido (código {codigo}).",
     },
-    # Menu ESCAVAR
-    "toca.escavar.desc": {
-        "en": "Read conditions of abstraction from a raw reading.",
-        "pt": "Ler condições da abstração a partir de uma leitura bruta.",
-    },
-    "toca.escavar.escolher": {
-        "en": "Choose the raw reading to excavate",
-        "pt": "Escolha a leitura bruta para escavar",
-    },
-    "toca.escavar.manual": {"en": "LEITURA_*.md file", "pt": "Arquivo LEITURA_*.md"},
-    "toca.escavar.provedor": {"en": "Provider", "pt": "Provedor"},
-    "toca.escavar.saida": {
-        "en": "Excavations output folder",
-        "pt": "Pasta de saída das escavações",
-    },
-    "toca.escavar.mod_openai": {"en": "OpenAI model", "pt": "Modelo OpenAI"},
-    "toca.escavar.mod_ollama": {"en": "Ollama model", "pt": "Modelo Ollama"},
-    "toca.escavar.forcar": {
-        "en": "Overwrite existing excavation?",
-        "pt": "Sobrescrever escavação existente?",
-    },
+    "toca.digerir.provedor": {"en": "Provider", "pt": "Provedor"},
+    "toca.digerir.mod_openai": {"en": "OpenAI model", "pt": "Modelo OpenAI"},
+    "toca.digerir.mod_ollama": {"en": "Ollama model", "pt": "Modelo Ollama"},
     # Menu FAREJAR
     "toca.farejar.acao": {"en": "Action", "pt": "Ação"},
     "toca.farejar.op1": {"en": "Index library", "pt": "Indexar biblioteca"},
@@ -437,6 +441,7 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "Atualizar fichas conceituais",
     },
     "toca.farejar.op5": {"en": "Record learning", "pt": "Registrar aprendizado"},
+    "toca.farejar.op7": {"en": "Investigate · search, select and read notes", "pt": "Investigar · buscar, selecionar e ler fichas"},
     "toca.farejar.op6": {"en": "List learnings", "pt": "Listar aprendizados"},
     "toca.farejar.pasta_md": {
         "en": "Folder with Markdown",
@@ -447,6 +452,9 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "Esta etapa atualiza apenas a busca textual SQLite. Os embeddings separados por provedor/modelo são gerados pelo ROER.",
     },
     "toca.farejar.consulta": {"en": "Query", "pt": "Consulta"},
+    "toca.farejar.escala": {"en": "Search scale", "pt": "Escala de pesquisa"},
+    "toca.farejar.passagens": {"en": "Passages", "pt": "Passagens"},
+    "toca.farejar.documentos": {"en": "Distinct documents", "pt": "Documentos distintos"},
     "toca.farejar.tipo_busca": {"en": "Search type", "pt": "Tipo de busca"},
     "toca.farejar.busca.conceitual": {"en": "Embeddings", "pt": "Embeddings"},
     "toca.farejar.busca.palavras": {"en": "Text/FTS", "pt": "Texto/FTS"},
@@ -459,21 +467,9 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "Perfil de embeddings",
     },
     "toca.farejar.emb_ollama": {"en": "Local embeddings", "pt": "Embeddings locais"},
-    "toca.farejar.emb_openai": {
-        "en": "Embeddings via OpenAI API",
-        "pt": "Embeddings pela API da OpenAI",
-    },
-    "toca.farejar.emb_ambos": {
-        "en": "Run the same query in both spaces, without fusion",
-        "pt": "Executar a mesma consulta nos dois espaços, sem fusão",
-    },
     "toca.farejar.mod_bge": {
         "en": "Local model for BGE search",
         "pt": "Modelo local para a busca BGE",
-    },
-    "toca.farejar.mod_openai_busca": {
-        "en": "OpenAI model for OpenAI search",
-        "pt": "Modelo OpenAI para a busca OpenAI",
     },
     "toca.farejar.perfil_hibrido": {
         "en": "Local embeddings and writing via OpenAI API",
@@ -529,34 +525,9 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "Tags separadas por espaço",
     },
     # Menu DIGERIR
+    "toca.digerir.temporal": {"en": "Explore a question over time · Terra", "pt": "Digerir uma questão no tempo · Terra"},
+    "toca.digerir.percurso": {"en": "Research timeline", "pt": "Percurso da pesquisa"},
     "toca.digerir.op1": {"en": "Digest", "pt": "Digestão"},
-    "toca.digerir.op2": {"en": "Stitch", "pt": "Costura"},
-    "toca.digerir.op3": {"en": "Compare stitches", "pt": "Comparar costuras"},
-    "toca.digerir.escolher_ficha": {
-        "en": "Choose the sheet to stitch",
-        "pt": "Escolha a ficha para costurar",
-    },
-    "toca.digerir.manual_ficha": {
-        "en": "Markdown file to stitch",
-        "pt": "Arquivo Markdown para costurar",
-    },
-    "toca.digerir.salvar_costura": {
-        "en": "Save stitch in fichas/costuras?",
-        "pt": "Salvar costura em fichas/costuras?",
-    },
-    "toca.digerir.selecao": {"en": "Selection", "pt": "Seleção"},
-    "toca.digerir.sel_grupo": {
-        "en": "Choose group by sheet name",
-        "pt": "Escolher conjunto pelo nome da ficha",
-    },
-    "toca.digerir.sel_manual": {
-        "en": "Enter files manually",
-        "pt": "Digitar arquivos manualmente",
-    },
-    "toca.digerir.salvar_comp": {
-        "en": "Save comparison in fichas/costuras?",
-        "pt": "Salvar comparação em fichas/costuras?",
-    },
     "toca.digerir.fonte": {"en": "Source", "pt": "Fonte"},
     "toca.digerir.fonte_chunks": {
         "en": "Recent chunks from database",
@@ -572,67 +543,13 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "Arquivos Markdown separados por espaço",
     },
     "toca.digerir.salvar_dig": {
-        "en": "Save digest in fichas/digestoes?",
-        "pt": "Salvar digestão em fichas/digestoes?",
+        "en": "Save digest in fichas/digerir?",
+        "pt": "Salvar digestão em fichas/digerir?",
     },
     # Ajuda CLI / wrapper
     "cli.arg_idioma": {
         "en": "Interface language (en or pt; default: en or RATO_IDIOMA)",
         "pt": "Idioma da interface (en ou pt; padrão: en ou RATO_IDIOMA)",
-    },
-    # escavar.py
-    "escavar.cli.desc": {
-        "en": "Generate conditions of abstraction exclusively from a raw reading of roer.py",
-        "pt": "Gera condições da abstração exclusivamente a partir de uma leitura bruta do roer.py",
-    },
-    "escavar.cli.leitura": {
-        "en": "Path to a LEITURA_*.md file",
-        "pt": "Caminho para um arquivo LEITURA_*.md",
-    },
-    "escavar.cli.arquivo": {
-        "en": "Original name or stem used only to locate LEITURA_*.md",
-        "pt": "Nome original ou stem usado apenas para localizar LEITURA_*.md",
-    },
-    "escavar.cli.leituras": {
-        "en": "Raw readings folder",
-        "pt": "Pasta das leituras brutas",
-    },
-    "escavar.cli.saida": {"en": "Output folder", "pt": "Pasta de saída"},
-    "escavar.cli.provedor": {
-        "en": "Provider used to generate the excavation",
-        "pt": "Provedor usado para gerar a escavação",
-    },
-    "escavar.cli.modelo": {
-        "en": "Model used when --provedor is ollama",
-        "pt": "Modelo usado quando --provedor ollama",
-    },
-    "escavar.cli.modelo_openai": {
-        "en": "Model used when --provedor is openai",
-        "pt": "Modelo usado quando --provedor openai",
-    },
-    "escavar.cli.forcar": {
-        "en": "Overwrite existing excavation",
-        "pt": "Sobrescreve escavação existente",
-    },
-    "escavar.msg.nao_encontrada": {
-        "en": "❌ Raw reading not found: {caminho}",
-        "pt": "❌ Leitura bruta não encontrada: {caminho}",
-    },
-    "escavar.msg.ja_existe": {
-        "en": "⏭️  Excavation already exists: {caminho}",
-        "pt": "⏭️  Escavação já existe: {caminho}",
-    },
-    "escavar.msg.chamando": {
-        "en": "Calling {provedor}:{modelo}...",
-        "pt": "Chamando {provedor}:{modelo}...",
-    },
-    "escavar.msg.interrompida": {
-        "en": "Excavation interrupted: {erro}",
-        "pt": "Escavação interrompida: {erro}",
-    },
-    "escavar.msg.salva": {
-        "en": "✅ Excavation saved to: {caminho}",
-        "pt": "✅ Escavação salva em: {caminho}",
     },
     # converter.py
     "converter.cli.desc": {
@@ -731,17 +648,13 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "Dias retroativos para buscar (padrão: 30)",
     },
     "digerir.cli.salvar": {
-        "en": "Save output in fichas/digestoes/ or fichas/costuras/",
-        "pt": "Salvar resultado em fichas/digestoes/ ou fichas/costuras/",
+        "en": "Save output in fichas/digerir/",
+        "pt": "Salvar resultado em fichas/digerir/",
     },
     "digerir.cli.provedor": {"en": "Model provider", "pt": "Provedor do modelo"},
     "digerir.cli.modelo": {
         "en": "Model; defaults to provider default",
         "pt": "Modelo; padrão conforme o provedor",
-    },
-    "digerir.cli.tipo_texto": {
-        "en": "Text type used in --modo costura (default: referencia)",
-        "pt": "Tipo de texto usado em --modo costura (padrão: referencia)",
     },
     "digerir.cli.timeout": {
         "en": "Maximum time per Ollama call, in seconds (default: {padrao})",
@@ -751,41 +664,9 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "en": "--timeout-ollama must be greater than zero",
         "pt": "--timeout-ollama deve ser maior que zero",
     },
-    "digerir.err.comparar": {
-        "en": "--modo comparar-costuras requires --arquivos",
-        "pt": "--modo comparar-costuras exige --arquivos",
-    },
-    "digerir.msg.modo_comparar": {
-        "en": "🧵 O Rato in Compare Stitches mode...",
-        "pt": "🧵 Rato em Modo Comparar Costuras...",
-    },
-    "digerir.msg.modo_costura": {
-        "en": "🧵 O Rato in Stitch mode...",
-        "pt": "🧵 Rato em Modo Costura...",
-    },
-    "digerir.msg.aviso_costura": {
-        "en": "⚠ Warning: stitch mode works best with --arquivos",
-        "pt": "⚠ Aviso: modo costura funciona melhor com --arquivos",
-    },
     "digerir.msg.modo_digestao": {
         "en": "🐭 O Rato in Digest mode...",
         "pt": "🐭 Rato em Modo Digestão...",
-    },
-    "digerir.msg.comp_1": {
-        "en": "   [1/3] Loading stitch files...",
-        "pt": "   [1/3] Carregando costuras...",
-    },
-    "digerir.msg.comp_2": {
-        "en": "   [2/3] Building interpretive comparison...",
-        "pt": "   [2/3] Montando comparação interpretativa...",
-    },
-    "digerir.msg.comp_3": {
-        "en": "   [3/3] Querying {provedor}:{modelo}...",
-        "pt": "   [3/3] Consultando {provedor}:{modelo}...",
-    },
-    "digerir.msg.comp_salva": {
-        "en": "\n✓ Stitch comparison saved to: {arquivo}",
-        "pt": "\n✓ Comparação de costuras salva em: {arquivo}",
     },
     "digerir.msg.dig_1": {
         "en": "   [1/4] Mining persistent themes...",
@@ -807,18 +688,14 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "en": "   [4/4] Querying {provedor}:{modelo}...",
         "pt": "   [4/4] Consultando {provedor}:{modelo}...",
     },
-    "digerir.msg.costura_salva": {
-        "en": "\n✓ Stitch saved to: {arquivo}",
-        "pt": "\n✓ Costura salva em: {arquivo}",
-    },
     "digerir.msg.dig_salva": {
         "en": "\n✓ Digest saved to: {arquivo}",
         "pt": "\n✓ Digestão salva em: {arquivo}",
     },
     # limpar.py
     "limpar.cli.desc": {
-        "en": "limpar.py — unified cleanup of PDF-extracted Markdown for the O Rato library",
-        "pt": "limpar.py — limpeza unificada de Markdown extraído de PDF para a biblioteca do rato",
+        "en": "limpar.py — Markdown diagnostics and optional cleanup",
+        "pt": "limpar.py — diagnóstico e limpeza opcional de Markdown",
     },
     "limpar.cli.arquivo": {"en": ".md file to clean", "pt": "Ficheiro .md a limpar"},
     "limpar.cli.pasta": {
@@ -906,8 +783,8 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "Com --catalogar, caminho para autores.yaml",
     },
     "limpar.cli.limpeza_pdf": {
-        "en": "Compatibility: PDF structural cleanup is already part of the default pipeline",
-        "pt": "Compatibilidade: a limpeza estrutural de PDF já faz parte do pipeline padrão",
+        "en": "Remove page furniture using aligned Docling evidence",
+        "pt": "Remover elementos de página com evidência alinhada do Docling",
     },
     "limpar.err.seletivo": {
         "en": "--ollama-seletivo requires --com-ollama",
@@ -969,6 +846,10 @@ MENSAGENS: dict[str, dict[str, str]] = {
     "farejar.cli.cmd_indexar": {
         "en": "Index Markdown files into SQLite FTS5",
         "pt": "Indexa arquivos Markdown",
+    },
+    "farejar.cli.memoria": {
+        "en": "Also search the research-trail memory (excavations, sniffs, concepts, relations, seams, digests)",
+        "pt": "Incluir explicitamente a memória do percurso (escavações, farejadas, conceitos, relações, costuras, digestões)",
     },
     "farejar.cli.pasta": {
         "en": "Folder with .md files",
@@ -1076,32 +957,16 @@ MENSAGENS: dict[str, dict[str, str]] = {
     },
     # roer.py
     "roer.cli.desc": {
-        "en": "Roer Markdown texts -> readings, embeddings, and research sheets",
-        "pt": "Roer textos Markdown → leituras, embeddings e fichas Obsidian",
+        "en": "Generate readings and interpretive sheets from Markdown sources",
+        "pt": "Gerar leituras e fichas interpretativas de fontes Markdown",
     },
     "roer.cli.pasta": {
         "en": "Folder with reference .md files",
         "pt": "Pasta com os .md de referências",
     },
     "roer.cli.saida": {
-        "en": "Sheets output folder (required outside backfill)",
-        "pt": "Pasta de saída das fichas (obrigatoria fora do backfill)",
-    },
-    "roer.cli.backfill_jsonl": {
-        "en": "Append embeddings to a single existing JSONL without redoing readings",
-        "pt": "Acrescenta embeddings a um unico JSONL existente, sem refazer leituras",
-    },
-    "roer.cli.backfill_lim": {
-        "en": "Maximum new records in backfill (default: 5)",
-        "pt": "Maximo de registros novos no backfill (padrao: 5)",
-    },
-    "roer.cli.backfill_lote": {
-        "en": "Records per atomic checkpoint",
-        "pt": "Registros por checkpoint atomico",
-    },
-    "roer.cli.backfill_dim": {
-        "en": "Expected dimensions of the target model",
-        "pt": "Dimensoes esperadas do modelo de destino",
+        "en": "Sheets output folder",
+        "pt": "Pasta de saída das fichas",
     },
     "roer.cli.leituras": {
         "en": "Raw readings output folder",
@@ -1132,18 +997,9 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "en": "Optional Ollama model for intermediate syntheses and final sheet",
         "pt": "Modelo Ollama opcional para resumos intermediários e ficha final",
     },
-    "roer.cli.mod_emb": {
-        "en": "Model for batch embeddings",
-        "pt": "Modelo Ollama para embeddings em lote",
-    },
-    "roer.cli.prov_emb": {"en": "Embeddings provider", "pt": "Provedor dos embeddings"},
-    "roer.cli.embeddings": {
-        "en": "JSONL embeddings output folder",
-        "pt": "Pasta de saída dos embeddings JSONL",
-    },
     "roer.cli.sqlite": {
-        "en": "SQLite FTS database for textual chunk search",
-        "pt": "Banco SQLite FTS para busca textual dos chunks originais",
+        "en": "Arrumar catalog for source verification and provenance",
+        "pt": "Catálogo do Arrumar para verificação das fontes e proveniência",
     },
     "roer.cli.chunk_palavras": {
         "en": "Maximum number of words per chunk",
@@ -1153,13 +1009,9 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "en": "Overlap word count between chunks",
         "pt": "Número de palavras de sobreposição entre chunks",
     },
-    "roer.cli.sem_emb": {
-        "en": "Do not generate embeddings before consolidation",
-        "pt": "Não gera embeddings antes da consolidação",
-    },
     "roer.cli.sem_sqlite": {
-        "en": "Do not index original chunks in SQLite textual search",
-        "pt": "Não indexa chunks originais no SQLite de busca textual",
+        "en": "Save the output files without registering them in the catalog",
+        "pt": "Salva os arquivos sem registrar os derivados no catálogo",
     },
     "roer.cli.modo": {
         "en": "Pipeline stage to execute",
@@ -1198,16 +1050,16 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "Limites por rodada; o último vale para as seguintes",
     },
     "roer.cli.retomar_rodada": {
-        "en": "Require prior readings/rounds in legacy {orc} token cache",
-        "pt": "Exige leituras e rodadas anteriores no cache histórico de {orc} tokens",
+        "en": "Require prior readings and condensation rounds in the {orc} token cache",
+        "pt": "Exige leituras e rodadas de condensação anteriores no cache de {orc} tokens",
     },
     "roer.cli.orc_ficha_openai": {
         "en": "OpenAI output limit for the final sheet",
         "pt": "Limite de saída da ficha final pela OpenAI",
     },
     "roer.cli.retomar_ficha": {
-        "en": "Require valid cache for all syntheses and readings in completo mode",
-        "pt": "Exige cache válido para todas as sínteses e leituras do modo completo",
+        "en": "Require valid cache for all condensations and readings in completo mode",
+        "pt": "Exige cache válido para todas as condensações e leituras do modo completo",
     },
     "roer.cli.orc_leitura_openai": {
         "en": "OpenAI output limit per partial reading",
@@ -1230,11 +1082,11 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "Formato automático por modelo e saída existente, JSON ou protocolo histórico",
     },
     "roer.cli.retomar_md_json": {
-        "en": "In fichar mode, require valid cached textual readings and syntheses",
-        "pt": "Em fichar, exige leituras e sínteses textuais válidas no cache",
+        "en": "In fichar mode, require valid cached textual readings",
+        "pt": "Em fichar, exige leituras textuais válidas no cache",
     },
     "roer.cli.orc_sint_ollama": {
-        "en": "Local JSON synthesis limits per round; the last applies to subsequent rounds",
+        "en": "Local JSON condensation limits per round; the last applies to subsequent rounds",
         "pt": "Limites do fluxo JSON local por rodada; o último vale para as seguintes",
     },
     "roer.err.retomar_md_json": {
@@ -1242,8 +1094,8 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "--retomar-markdown-para-json exige modo fichar, um arquivo e formato JSON",
     },
     "roer.err.orc_local": {
-        "en": "Local synthesis budget must be positive",
-        "pt": "O orçamento de síntese local deve ser positivo",
+        "en": "Local condensation budget must be positive",
+        "pt": "O orçamento de condensação local deve ser positivo",
     },
     "roer.err.temp": {
         "en": "Sheet temperature must be between 0 and 2",
@@ -1254,8 +1106,8 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "pt": "--think-leitura-ollama exige leitura pelo Ollama",
     },
     "roer.err.params_ollama": {
-        "en": "Local synthesis and sheet parameters require Ollama",
-        "pt": "Os parâmetros locais de síntese e ficha exigem Ollama",
+        "en": "Local condensation and sheet parameters require Ollama",
+        "pt": "Os parâmetros locais de condensação e ficha exigem Ollama",
     },
     "roer.err.orc_leitura": {
         "en": "Reading budget must be positive",
@@ -1271,7 +1123,7 @@ MENSAGENS: dict[str, dict[str, str]] = {
     },
     "roer.err.orc_sint": {
         "en": "Synthesis budget must be positive",
-        "pt": "O orçamento de síntese deve ser positivo",
+        "pt": "O orçamento de condensação deve ser positivo",
     },
     "roer.err.rodada_intervalo": {
         "en": "Resume round out of range",
@@ -1281,10 +1133,7 @@ MENSAGENS: dict[str, dict[str, str]] = {
         "en": "Round resume requires OpenAI sheet provider and a specific file",
         "pt": "A retomada por rodada exige ficha OpenAI e um arquivo específico",
     },
-    "roer.err.backfill_dim": {
-        "en": "backfill requires explicit --backfill-dimensoes and --modelo-embedding",
-        "pt": "backfill exige --backfill-dimensoes e --modelo-embedding explicitos",
-    },
+
 }
 
 

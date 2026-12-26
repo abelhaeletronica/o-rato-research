@@ -19,7 +19,6 @@ LOG_OPERACOES = Path(__file__).resolve().parents[1] / "logs" / "uso-openai-modul
 PRECOS_OPENAI = {
     MODELO_TERRA: {"entrada": 1.00, "entrada_cache": 0.05, "saida": 5.00},
     "gpt-5-mini": {"entrada": 0.25, "entrada_cache": 0.025, "saida": 2.00},
-    "text-embedding-3-small": {"embedding": 0.02},
 }
 
 
@@ -70,13 +69,18 @@ def estimar_custo_texto(modelo: str, entrada: int, cache: int, saida: int) -> fl
     return (custo_entrada * (2 if longo else 1) + custo_saida * (1.5 if longo else 1)) / 1_000_000
 
 
+def tokens_uso(uso: dict) -> tuple[int, int, int]:
+    """Entrada total, parcela em cache e saída, na ordem de estimar_custo_texto."""
+    detalhes = uso.get("input_tokens_details") or {}
+    return (int(uso.get("input_tokens") or 0), int(detalhes.get("cached_tokens") or 0),
+            int(uso.get("output_tokens") or 0))
+
+
 def registrar_chamada(dados: dict, modelo: str, operacao: str, limite: int, tentativa: int) -> None:
     uso = dados.get("usage")
     custo = None
     if isinstance(uso, dict) and all(isinstance(uso.get(k), int) for k in ("input_tokens", "output_tokens")):
-        custo = estimar_custo_texto(modelo, uso["input_tokens"],
-                                  (uso.get("input_tokens_details") or {}).get("cached_tokens") or 0,
-                                  uso["output_tokens"])
+        custo = estimar_custo_texto(modelo, *tokens_uso(uso))
     evento = {
         "data": datetime.now().isoformat(timespec="seconds"), "operacao": operacao,
         "modelo": modelo, "modelo_retornado": dados.get("model"),

@@ -1,45 +1,35 @@
-# Limitations & Scope
+# Limitations and experimental status
 
-## 1. Platform & OS Constraints
+This is an experimental release. CLI names and generation prompts retain
+Portuguese terms. The operational environment used for development is macOS with
+Python 3.12+. Native Windows lacks required POSIX features. A complete end-to-end
+installation on other systems is not claimed.
 
-- **macOS ARM64 (Verified):** Tested on `macOS-27.2.1-arm64-arm-64bit` with Python `3.12.13` and SQLite `3.53.1` (FTS5 enabled).
-- **Linux (Unvalidated):** Likely compatible with standard POSIX environments, but a clean installation and end-to-end test run on Linux have not been performed for `v0.1.0`.
-- **Windows (Native Unsupported):**
-  - `documentos_rato.py` and `test_persistencia_roer.py` import POSIX `fcntl` directly.
-  - `rato/scripts/rato.sh` is a Bash script.
-  - Resource telemetry in `roer.py` invokes macOS-specific commands (`sysctl vm.swapusage`, `memory_pressure`).
+Models, inference services, GitHub CLI and credentials are external dependencies.
+No model weights, user API keys, corpus, databases, embeddings or conversations
+are bundled. The tokenizer resource is separate from model weights and is fixed
+by hash. Its upstream notices are included with the resource.
 
-## 2. Language of Prompts & Interfaces
+Source verification establishes correspondence to a file version. It does not
+establish bibliographic accuracy, transcription quality or the truth of a passage.
+Lexical excerpts can select headings or tables of contents. Semantic rankings can
+surface indirect relationships. These are known limits, not relevance guarantees.
 
-- The interactive `Toca` launcher, `rato.sh`, and CLI help/primary user messages in `roer.py`, `farejar.py`, `escavar.py`, `digerir.py`, `limpar.py`, `converter.py`, and `catalogar.py` support English (`en`, default) and Portuguese (`pt`).
-- All internal prompts, JSON Schema field names, CLI flags, internal diagnostic causes (`causa`/`estado`), secondary progress logs inside deep batch pipelines, and auxiliary utility scripts (`identificadores_bibliograficos.py`, `explorar_bibliografia.py`, `inventario_documental.py`, `pdf_texto.py`) remain in **Portuguese**, preserving exact compatibility with the validated contracts and generation signatures.
-- Public documentation (`README.md`, `docs/`) is provided in English without altering or translating the underlying Portuguese prompts.
+Flexible vector segments do not overlap, while the independent generative reading
+parts retain their own chunking policy. Structural recognition is heuristic and
+must not be treated as a universal chapter or authorship parser.
 
-### Glossary of Remaining Portuguese Messages & Document Sections
+The GitHub dialogue uses polling, requires a running Mac session for its packaged
+LaunchAgent, and requires explicit private-repository configuration. Its text
+provider can transmit selected research content outside the local machine.
 
-| Portuguese Term / Message | English Meaning | Where It Appears |
-|---|---|---|
-| `· Etapa: leitura_0001` / `ficha_final` | Stage: `leitura_0001` / `ficha_final` | `roer.py` terminal progress |
-| `· Progresso de leitura: X/Y partes` | Reading progress: X/Y parts | `roer.py` terminal progress |
-| `✓ ... reutilizada do cache` / `registro canônico reaproveitado` | Reused from cache / canonical record reused | `roer.py` resume output |
-| `INCOMPLETO: ... Contrato ficha/leitura` | Incomplete: structural schema contract rejection | `roer.py` status / diagnostic |
-| `Indexacao concluida: N novos...` | Indexing complete: N new, updated, skipped, errors | `farejar.py indexar` summary |
-| `LEITURA_*.md` / `FICHA_*.md` / `## Parte N` | Raw reading / final research note / Part N | Published Markdown artifacts |
-| `CONCEITOS-ESTRUTURANTES` / `ZONAS-DENSAS` | Structuring concepts / dense zones | Structured output sections |
+Historical tests that require private research data are kept outside the public
+export. Generic tests and the synthetic examples do not require that material.
+The public package is extracted from an explicit file list and contains no private
+Git history. The previously public repository and published scholarly metadata
+retain their own history.
 
-## 3. Offline Tests vs. Operational Provider Validation
-
-- The unit tests in `rato/scripts/tests/` run completely offline using temporary directories (`tempfile`) and mocked HTTP transports. Each test verifies only the specific invariant or contract it targets (SQLite/FTS5 indexing, schema validation, resume semantics, CLI composition, or i18n) without requiring a documentary corpus, Ollama, or OpenAI credentials.
-- Operational behavior with real local models (Ollama) or remote APIs (OpenAI Responses API) depends on external server availability, model behavior, context limits, output token budgets, and user-provided credentials, and is not covered by the offline unit test suite.
-
-## 4. Optional Dependencies & External Tools
-
-- `converter.py` requires `docling` (listed in `requirements-optional.txt`) to convert PDFs into Markdown.
-- `limpar.py` optionally uses `wordninja` for heuristic word segmentation.
-- `roer.py` optionally uses `psutil` for process memory telemetry.
-- Resource sampling in `roer.py` records periodic samples (every 3 seconds) rather than continuous peak hardware profiling.
-
-## 5. Interpretive & Legal Boundaries
-
-- As detailed in [Research Methodology](research-methodology.md), JSON Schema validation and canonical records verify structural conformance, not scholarly truth.
-- The `GPL-3.0-or-later` license governs only the O Rato software; users are responsible for copyright, privacy, and licensing compliance of their own documentary corpora and generated outputs.
+Multivector comparison requires the separately configured inference environment
+and model files described in configuration. Core dependency installation alone
+does not enable it. Full model quality and cross-platform performance have not
+been established by the synthetic examples.

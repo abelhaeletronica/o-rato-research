@@ -68,14 +68,16 @@ def novo_rato_id() -> str:
     return f"rto_{uuid.uuid4().hex}"
 
 
-def criar_obra(conn: sqlite3.Connection, rato_id: str | None = None) -> tuple[int, str]:
+def criar_obra(conn: sqlite3.Connection, rato_id: str | None = None, *,
+              confirmar: bool = True) -> tuple[int, str]:
     rato_id = rato_id or novo_rato_id()
     agora = _agora()
     cur = conn.execute(
         "INSERT INTO obras (rato_id, criado_em, atualizado_em) VALUES (?, ?, ?)",
         (rato_id, agora, agora),
     )
-    conn.commit()
+    if confirmar:
+        conn.commit()
     return cur.lastrowid, rato_id
 
 
@@ -158,6 +160,8 @@ def registrar_documento_derivado(
     papel = validar_papel(papel)
     if papel not in {"leitura", "ficha"}:
         raise ValueError("Documento derivado deve ser leitura ou ficha")
+    from config_rato import arquivo_da_conexao, exigir_corpus_na_base_ativa
+    exigir_corpus_na_base_ativa(arquivo_da_conexao(conn), caminho, reserva=corpo is None)
     pai = conn.execute(
         "SELECT id, obra_id FROM documentos WHERE id = ?", (deriva_de_documento_id,)
     ).fetchone()
@@ -180,18 +184,36 @@ def registrar_documento_derivado(
             ),
         )
         existente = conn.execute(
-            "SELECT id, obra_id, deriva_de_documento_id, papel FROM documentos WHERE caminho = ?",
+            "SELECT id, obra_id, deriva_de_documento_id, papel, meta_json FROM documentos WHERE caminho = ?",
             (caminho,),
         ).fetchone()
         if (existente["obra_id"], existente["deriva_de_documento_id"], existente["papel"]) != (
             obra_id, deriva_de_documento_id, papel,
         ):
             raise ValueError("Documento derivado existente possui proveniencia divergente")
+        reservado = json.loads(existente["meta_json"] or "{}")
+        uid = (meta or {}).get("doc_uid")
+        if uid is not None:
+            if reservado.get("doc_uid") not in (None, uid):
+                raise ValueError("Reserva documental possui doc_uid divergente")
+            if reservado.get("doc_uid") is None:
+                reservado["doc_uid"] = uid
+                conn.execute("UPDATE documentos SET meta_json = ? WHERE id = ?",
+                             (json.dumps(reservado, ensure_ascii=False), existente["id"]))
         return existente["id"]
 
 
 def confirmar_publicacao_derivada(conn, documento_id, publicado, meta):
-    """Confirma o hash dos bytes publicados, mantendo o ID reservado."""
+    """Confirma somente um ficheiro regular material com os bytes publicados."""
+    from config_rato import arquivo_da_conexao, exigir_corpus_na_base_ativa, raiz_da_base_ativa
+    linha = conn.execute("SELECT caminho FROM documentos WHERE id = ?", (documento_id,)).fetchone()
+    if linha is None:
+        raise ValueError("Reserva documental inexistente")
+    caminho = linha[0]
+    exigir_corpus_na_base_ativa(arquivo_da_conexao(conn), caminho)
+    raiz = raiz_da_base_ativa(arquivo_da_conexao(conn))
+    if raiz is not None and (raiz / caminho).read_bytes() != publicado:
+        raise ValueError("Documento material diverge dos bytes preparados")
     conn.execute(
         """
         UPDATE documentos SET titulo = ?, hash = ?, palavras = ?, meta_json = ?,

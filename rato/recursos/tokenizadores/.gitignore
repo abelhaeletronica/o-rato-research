@@ -1,0 +1,5 @@
+# Exceções específicas ao bloqueio de JSON em rato/.gitignore.
+!bge-m3-80087bf-tokenizer.json
+!tokenizador-origem.json
+
+!README.md

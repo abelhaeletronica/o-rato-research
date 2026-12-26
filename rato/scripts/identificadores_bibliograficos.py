@@ -312,6 +312,86 @@ def _tabela_existe(conn: sqlite3.Connection) -> bool:
     ).fetchone() is not None
 
 
+def religar_origens_p6(conn: sqlite3.Connection, raiz: Path) -> dict[str, int]:
+    """Religa candidaturas órfãs somente com identidade P6 e evidência material única.
+
+    Integra a transação da reprojeção P6; nunca cria identificadores nem altera
+    seu estado editorial. Uma fonte homônima ou uma coincidência de caminho não
+    constitui evidência suficiente.
+    """
+    from config_rato import pertence_ao_corpus
+    from documentos_rato import hash_corpo_indexado, ler_documento_indexado
+
+    if not _tabela_existe(conn) or not all(conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE name=?", (t,)
+    ).fetchone() for t in ("p6_linhas", "p6_documentos")):
+        return {"religados": 0, "incertos": 0}
+    orfaos = conn.execute(
+        "SELECT * FROM obra_identificadores WHERE documento_origem_id IS NULL "
+        "AND origem='extrator-local' AND papel='proprio' AND status<>'rejeitado'"
+    ).fetchall()
+    candidatos: dict[tuple[int, str, str, str, str], set[int]] = {}
+    obras_recuperadas: dict[int, int] = {}
+    for row in conn.execute(
+        "SELECT d.id, d.caminho, d.hash, d.obra_id, p.doc_uid, p.aprovado_sha256, "
+        "p.caminho_atual, p.natureza, p.rato_id FROM documentos d "
+        "JOIN p6_linhas l ON l.documento_id=d.id AND l.papel_linha='atual' "
+        "JOIN p6_documentos p ON p.doc_uid=l.doc_uid "
+        "WHERE p.natureza='markdown_fonte' "
+        "AND p.localizacao_estado='presente'"
+    ):
+        doc_id, caminho, sha, obra_id, uid, aprovado, atual, _, rato_id = row
+        if obra_id is None and rato_id:
+            obras = conn.execute("SELECT id FROM obras WHERE rato_id=?", (rato_id,)).fetchall()
+            if len(obras) == 1:
+                obra_id = obras[0][0]
+                obras_recuperadas[doc_id] = obra_id
+        if obra_id is None:
+            continue
+        rel = Path(caminho)
+        if (caminho != atual or not aprovado or sha != aprovado
+                or rel.parent.as_posix() != "textos-limpos" or not pertence_ao_corpus(rel)):
+            continue
+        fonte = _caminho_documento(caminho, raiz)
+        if not fonte.is_file() or fonte.is_symlink():
+            continue
+        try:
+            doc = ler_documento_indexado(fonte)
+            if hash_corpo_indexado(doc.corpo) != sha:
+                continue
+            extraidos = extrair_identificadores(fonte.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            continue
+        for item in extraidos:
+            if item["papel"] != "proprio" or not item["valor_normalizado"]:
+                continue
+            chave = (obra_id, item["tipo"], item["valor_normalizado"], item["papel"], item["evidencia"])
+            candidatos.setdefault(chave, set()).add(doc_id)
+    religados = incertos = 0
+    for row in orfaos:
+        chave = (row["obra_id"], row["tipo"], row["valor_normalizado"], row["papel"], row["evidencia"])
+        possiveis = candidatos.get(chave, set())
+        if len(possiveis) != 1:
+            incertos += 1
+            continue
+        doc_id = next(iter(possiveis))
+        duplicado = conn.execute(
+            "SELECT 1 FROM obra_identificadores WHERE id<>? AND obra_id=? AND tipo=? "
+            "AND valor_normalizado=? AND papel=? AND documento_origem_id=?",
+            (row["id"], row["obra_id"], row["tipo"], row["valor_normalizado"], row["papel"], doc_id),
+        ).fetchone()
+        if duplicado:
+            incertos += 1
+            continue
+        if doc_id in obras_recuperadas:
+            conn.execute("UPDATE documentos SET obra_id=? WHERE id=? AND obra_id IS NULL",
+                         (obras_recuperadas[doc_id], doc_id))
+        conn.execute("UPDATE obra_identificadores SET documento_origem_id=?, atualizado_em=? WHERE id=?",
+                     (doc_id, agora(), row["id"]))
+        religados += 1
+    return {"religados": religados, "incertos": incertos}
+
+
 def plano_persistencia(conn: sqlite3.Connection, candidatos: list[dict[str, Any]]) -> dict[str, Any]:
     inseriveis: list[dict[str, Any]] = []
     recusados: list[dict[str, Any]] = []
